@@ -61,3 +61,5 @@ The workflow checks that the tag matches `versionName`, runs the tool tests, and
 ## Light SDK
 
 This checkout vendors [lightphone/light-sdk](https://github.com/lightphone/light-sdk) so the tool compiles here. `sdkVersion` in [`gradle.properties`](gradle.properties) is the SDK a portal build will use. SDK notes live under [docs/](docs/). Upstream merges land on `main` when this tool needs a newer SDK.
+
+Tool changes have to stay inside that published SDK. The rule, the checks, and functionality that is waiting on the SDK are in [DEVELOPMENT.md](DEVELOPMENT.md).
