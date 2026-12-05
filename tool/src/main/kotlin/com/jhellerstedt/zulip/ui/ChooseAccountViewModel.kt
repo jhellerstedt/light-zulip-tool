@@ -57,6 +57,13 @@ class ChooseAccountViewModel(
             }
             _uiState.update { it.copy(accounts = accounts, isLoading = false) }
             publishRealmUnread()
+            
+            // Refresh unread counts for all inactive realms in the background
+            launch {
+                globalStore.refreshAllInactiveRealms()
+                publishRealmUnread()
+            }
+            
             if (!autoRestoreActiveAccount) {
                 return@launch
             }

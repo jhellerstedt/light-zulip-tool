@@ -277,6 +277,35 @@ class GlobalStore(
             }.toSet()
         }
 
+    /**
+     * Refresh unread counts for all inactive realms by registering a temporary event queue
+     * for each one, fetching fresh unread data, and updating the cache. The active realm's
+     * unread counts are already kept up-to-date by its ongoing event polling.
+     */
+    suspend fun refreshAllInactiveRealms() {
+        val activeAccountId = _activeAccount.value?.id
+        val accounts = withContext(Dispatchers.IO) {
+            accountRepository.getAllAccounts().filter { it.id != activeAccountId }
+        }
+        
+        accounts.forEach { account ->
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val apiKey = accountRepository.getApiKey(account.id)
+                        ?: return@withContext
+                    val client = ZulipClient(account.realmUrl, account.email, apiKey)
+                    val tempStore = ZulipStore(account, client)
+                    coordinator.register(tempStore)
+                    client.close()
+                }
+            }.onFailure { error ->
+                // Silently ignore failures for individual realms - this is a background refresh
+                // and we don't want to block the UI or show errors for realms that might be
+                // temporarily unreachable.
+            }
+        }
+    }
+
     suspend fun switchAccount(accountId: Long): Result<ZulipStore> = switchMutex.withLock {
         runCatching { switchAccountLocked(accountId) }
     }

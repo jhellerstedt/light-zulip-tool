@@ -183,6 +183,11 @@ class ZulipHomeViewModel(
         super.onScreenShow(screen)
         refreshFromStore()
         refreshAccountCount()
+        
+        // Refresh unread counts for all other realms in the background
+        viewModelScope.launch {
+            globalStore.refreshAllInactiveRealms()
+        }
     }
 
     private fun refreshAccountCount() {
