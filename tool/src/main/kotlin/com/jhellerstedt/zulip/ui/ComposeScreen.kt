@@ -550,9 +550,8 @@ private fun ComposeMessageEditor(
             .onSizeChanged { viewportHeightPx = it.height }
             .padding(horizontal = 2f.gridUnitsAsDp()),
         scrollState = scrollState,
-        // Dragging the text moves the caret. The bar and the follow scroll move the message.
-        userScrollEnabled = false,
     ) {
+        // Dragging the text moves the caret. The bar and the follow scroll move the message.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
