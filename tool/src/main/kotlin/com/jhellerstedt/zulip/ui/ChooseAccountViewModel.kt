@@ -20,6 +20,7 @@ data class ChooseAccountUiState(
     val accounts: List<StoredZulipAccount> = emptyList(),
     val unreadAccountIds: Set<Long> = emptySet(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val navigateHome: Boolean = false,
     val navigateLogin: Boolean = false,
     val errorMessage: String? = null,
@@ -67,15 +68,8 @@ class ChooseAccountViewModel(
             publishRealmUnread()
             
             if (!autoRestoreActiveAccount) {
-                // When manually viewing the account list, refresh all accounts in background
-                // then update the UI when complete
-                viewModelScope.launch {
-                    withContext(Dispatchers.IO) {
-                        globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
-                    }
-                    publishRealmUnread()
-                }
                 // Don't auto-navigate - let user choose realm
+                // User can manually refresh with the REFRESH button
                 return@launch
             }
             withContext(Dispatchers.IO) { globalStore.initialize() }
@@ -122,6 +116,21 @@ class ChooseAccountViewModel(
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun refreshAllRealms() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
+                }
+                publishRealmUnread()
+            }.onFailure { error ->
+                _uiState.update { it.copy(errorMessage = "Refresh failed: ${error.message}") }
+            }
+            _uiState.update { it.copy(isRefreshing = false) }
+        }
     }
 
     private suspend fun publishRealmUnread() {

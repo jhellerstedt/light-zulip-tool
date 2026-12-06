@@ -179,6 +179,14 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                                 text = "ADD",
                                 onClick = viewModel::startAddAccount,
                             ),
+                            if (!state.isLoading && state.accounts.isNotEmpty()) {
+                                LightBarButton.Text(
+                                    text = if (state.isRefreshing) "..." else "REFRESH",
+                                    onClick = viewModel::refreshAllRealms,
+                                )
+                            } else {
+                                null
+                            },
                             if (
                                 !state.isLoading &&
                                 state.accounts.size == 1 &&
@@ -189,7 +197,6 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                             } else {
                                 null
                             },
-                            null,
                         ),
                     )
                 }
