@@ -71,6 +71,16 @@ jobs:
       - name: Test and build release APK
         run: ./gradlew :tool:test :tool:assembleRelease --stacktrace
 
+      - name: Sign APK
+        run: |
+          set -euo pipefail
+          jarsigner -verbose \
+            -keystore sdk/keys/lightsdk-dev.jks \
+            -storepass android \
+            -keypass android \
+            tool/build/outputs/apk/release/tool-release.apk \
+            lightsdk-dev
+
       - name: Collect APK
         run: |
           set -euo pipefail
