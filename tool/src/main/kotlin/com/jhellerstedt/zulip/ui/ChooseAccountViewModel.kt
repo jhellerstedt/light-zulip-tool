@@ -66,12 +66,12 @@ class ChooseAccountViewModel(
             // First publish with cached data to show the UI immediately
             publishRealmUnread()
             
-            // Start refresh in GlobalStore's scope so it continues even if this ViewModel
-            // is destroyed (e.g., by auto-navigating home). The next time the account list
-            // is viewed, it will show fresh data.
-            globalStore.launchRefreshAllAccountsInBackground()
-            
+            // Only refresh when user is actually viewing the account list (not auto-restoring).
+            // When auto-restoring, the screen navigates away immediately and the ViewModel is
+            // destroyed before the refresh completes, so the UI never updates anyway.
             if (!autoRestoreActiveAccount) {
+                // Start refresh in GlobalStore's scope to survive screen navigation
+                globalStore.launchRefreshAllAccountsInBackground()
                 return@launch
             }
             withContext(Dispatchers.IO) { globalStore.initialize() }

@@ -184,10 +184,11 @@ class ZulipHomeViewModel(
         refreshFromStore()
         refreshAccountCount()
         
-        // Refresh unread counts for all other realms in the background
-        viewModelScope.launch {
-            globalStore.refreshAllInactiveRealms()
-        }
+        // Refresh unread counts for all realms in the background. We refresh all accounts
+        // (not just inactive) because when the tool first opens, only the active account
+        // has been refreshed via switchAccount(). Other accounts remain stale until they're
+        // refreshed here or when viewing the account list.
+        globalStore.launchRefreshAllAccountsInBackground()
     }
 
     private fun refreshAccountCount() {
