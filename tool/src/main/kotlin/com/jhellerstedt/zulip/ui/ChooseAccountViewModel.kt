@@ -40,6 +40,12 @@ class ChooseAccountViewModel(
                 .flatMapLatest { store -> store?.unreadCounts ?: flowOf(emptyMap()) }
                 .collect { publishRealmUnread() }
         }
+        viewModelScope.launch {
+            globalStore.accountRefreshTrigger.collect {
+                // Background refresh completed, update unread status
+                publishRealmUnread()
+            }
+        }
     }
 
     fun initialize() {
@@ -60,14 +66,10 @@ class ChooseAccountViewModel(
             // First publish with cached data to show the UI immediately
             publishRealmUnread()
             
-            // Refresh unread counts for ALL realms (including active) and update again.
-            // We refresh all because we're viewing the account list and want fresh status
-            // for every realm, not just inactive ones.
-            launch {
-                globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
-                // Re-publish after the refresh completes to show fresh unread status
-                publishRealmUnread()
-            }
+            // Start refresh in GlobalStore's scope so it continues even if this ViewModel
+            // is destroyed (e.g., by auto-navigating home). The next time the account list
+            // is viewed, it will show fresh data.
+            globalStore.launchRefreshAllAccountsInBackground()
             
             if (!autoRestoreActiveAccount) {
                 return@launch

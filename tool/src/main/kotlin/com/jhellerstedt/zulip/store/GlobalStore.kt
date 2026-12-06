@@ -112,6 +112,10 @@ class GlobalStore(
     private val _activeStore = MutableStateFlow<ZulipStore?>(null)
     val activeStore: StateFlow<ZulipStore?> = _activeStore.asStateFlow()
 
+    // Incremented each time background account refresh completes, allowing ViewModels to react
+    private val _accountRefreshTrigger = MutableStateFlow(0)
+    val accountRefreshTrigger: StateFlow<Int> = _accountRefreshTrigger.asStateFlow()
+
     var selectedNarrow: Narrow? = null
 
     suspend fun loadMessages(narrow: Narrow): List<com.jhellerstedt.zulip.api.models.ZulipMessage> {
@@ -284,6 +288,18 @@ class GlobalStore(
      */
     suspend fun refreshAllInactiveRealms() {
         refreshAccountsUnreads(excludeActiveAccount = true)
+    }
+
+    /**
+     * Launch a background refresh of all accounts in GlobalStore's scope, ensuring it continues
+     * even if the caller's scope is cancelled. Used when viewing the account list to show
+     * fresh unread status for all realms. Increments accountRefreshTrigger when complete.
+     */
+    fun launchRefreshAllAccountsInBackground() {
+        scope.launch {
+            refreshAccountsUnreads(excludeActiveAccount = false)
+            _accountRefreshTrigger.value += 1
+        }
     }
 
     /**
