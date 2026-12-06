@@ -56,11 +56,16 @@ class ChooseAccountViewModel(
                 return@launch
             }
             _uiState.update { it.copy(accounts = accounts, isLoading = false) }
+            
+            // First publish with cached data to show the UI immediately
             publishRealmUnread()
             
-            // Refresh unread counts for all inactive realms in the background
+            // Refresh unread counts for ALL realms (including active) and update again.
+            // We refresh all because we're viewing the account list and want fresh status
+            // for every realm, not just inactive ones.
             launch {
-                globalStore.refreshAllInactiveRealms()
+                globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
+                // Re-publish after the refresh completes to show fresh unread status
                 publishRealmUnread()
             }
             

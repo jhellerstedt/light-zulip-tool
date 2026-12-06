@@ -283,7 +283,18 @@ class GlobalStore(
      * unread counts are already kept up-to-date by its ongoing event polling.
      */
     suspend fun refreshAllInactiveRealms() {
-        val activeAccountId = _activeAccount.value?.id
+        refreshAccountsUnreads(excludeActiveAccount = true)
+    }
+
+    /**
+     * Refresh unread counts for all realms (or all inactive realms) by registering temporary
+     * event queues to fetch fresh unread data and update the cache.
+     * 
+     * @param excludeActiveAccount If true, skip the active account (default behavior for
+     *        refreshAllInactiveRealms). If false, refresh all accounts including the active one.
+     */
+    suspend fun refreshAccountsUnreads(excludeActiveAccount: Boolean = true) {
+        val activeAccountId = if (excludeActiveAccount) _activeAccount.value?.id else null
         val accounts = withContext(Dispatchers.IO) {
             accountRepository.getAllAccounts().filter { it.id != activeAccountId }
         }
