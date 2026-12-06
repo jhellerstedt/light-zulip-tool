@@ -36,7 +36,7 @@ import com.jhellerstedt.zulip.ZulipServices
 class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
     private val autoRestoreActiveAccount: Boolean
 
-    constructor(sealedActivity: SealedLightActivity) : this(sealedActivity, false)
+    constructor(sealedActivity: SealedLightActivity) : this(sealedActivity, true)
 
     constructor(
         sealedActivity: SealedLightActivity,
