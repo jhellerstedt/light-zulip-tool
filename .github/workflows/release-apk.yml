@@ -39,10 +39,8 @@ jobs:
           # cmdline-tools no longer publish it.
           packages: platform-tools
 
-      - name: Install Android SDK Platform 36 and Build Tools
-        run: |
-          sdkmanager "platforms;android-36"
-          sdkmanager "build-tools;35.0.0"
+      - name: Install Android SDK Platform 36
+        run: sdkmanager "platforms;android-36"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -72,26 +70,6 @@ jobs:
 
       - name: Test and build release APK
         run: ./gradlew :tool:test :tool:assembleRelease --stacktrace
-
-      - name: Align and sign APK
-        run: |
-          set -euo pipefail
-          # Zipalign first (required for proper native library alignment)
-          $ANDROID_HOME/build-tools/35.0.0/zipalign -v -p 4 \
-            tool/build/outputs/apk/release/tool-release.apk \
-            tool/build/outputs/apk/release/tool-release-aligned.apk
-          
-          # Sign with apksigner (preserves zipalign)
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
-            --ks sdk/keys/lightsdk-dev.jks \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --ks-key-alias lightsdk-dev \
-            tool/build/outputs/apk/release/tool-release-aligned.apk
-          
-          # Replace unsigned APK with signed version
-          mv tool/build/outputs/apk/release/tool-release-aligned.apk \
-             tool/build/outputs/apk/release/tool-release.apk
 
       - name: Collect APK
         run: |

@@ -67,8 +67,15 @@ class ChooseAccountViewModel(
             publishRealmUnread()
             
             if (!autoRestoreActiveAccount) {
-                // When manually viewing the account list, refresh all accounts
-                globalStore.launchRefreshAllAccountsInBackground()
+                // When manually viewing the account list, refresh all accounts in background
+                // then update the UI when complete
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
+                    }
+                    publishRealmUnread()
+                }
+                // Don't auto-navigate - let user choose realm
                 return@launch
             }
             withContext(Dispatchers.IO) { globalStore.initialize() }
