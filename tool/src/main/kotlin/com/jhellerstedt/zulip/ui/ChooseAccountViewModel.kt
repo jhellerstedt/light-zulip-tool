@@ -123,6 +123,7 @@ class ChooseAccountViewModel(
             _uiState.update { it.copy(isRefreshing = true) }
             runCatching {
                 withContext(Dispatchers.IO) {
+                    // Refresh ALL accounts including active to pick up changes from other devices
                     globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
                 }
                 publishRealmUnread()

@@ -179,9 +179,9 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                                 text = "ADD",
                                 onClick = viewModel::startAddAccount,
                             ),
-                            if (!state.isLoading && state.accounts.isNotEmpty()) {
-                                LightBarButton.Text(
-                                    text = if (state.isRefreshing) "..." else "REFRESH",
+                            if (!state.isLoading && state.accounts.isNotEmpty() && !state.isRefreshing) {
+                                LightBarButton.LightIcon(
+                                    icon = LightIcons.REFRESH,
                                     onClick = viewModel::refreshAllRealms,
                                 )
                             } else {
