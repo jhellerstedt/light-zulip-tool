@@ -1,5 +1,6 @@
 package com.jhellerstedt.zulip
 
+import android.annotation.SuppressLint
 import com.jhellerstedt.zulip.api.DefaultZulipGateway
 import com.jhellerstedt.zulip.api.ZulipClient
 import com.jhellerstedt.zulip.api.ZulipGateway
@@ -180,13 +181,21 @@ object ZulipServices {
                 }
                 val granted = notificationPermissionGranted()
                 when (notificationAsteriskAction(enabled, anyUnread, granted)) {
-                    NotificationAsteriskAction.Post ->
-                        context.notifications.post("Zulip", "Unread messages")
+                    NotificationAsteriskAction.Post -> postToolListAsterisk(context)
                     NotificationAsteriskAction.Clear ->
                         context.notifications.cancel()
                 }
             }
         }
+    }
+
+    /**
+     * Permission is checked via [notificationPermissionGranted] before this runs.
+     * Lint cannot see that LightOS checkPermission path.
+     */
+    @SuppressLint("MissingPermission")
+    private fun postToolListAsterisk(context: SealedLightContext) {
+        context.notifications.post("Zulip", "Unread messages")
     }
 
     fun pokeNotificationAsterisk() {
