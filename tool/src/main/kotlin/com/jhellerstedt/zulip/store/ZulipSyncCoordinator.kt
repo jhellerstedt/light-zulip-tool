@@ -143,11 +143,8 @@ class ZulipSyncCoordinator(
         val conversations = mutableListOf<InboxConversation>()
         unreadMsgs?.streams?.forEach { unreadStream ->
             if (unreadStream.unreadIds.isEmpty()) return@forEach
-            val narrow = if (unreadStream.topic.isBlank()) {
-                Narrow.Channel(unreadStream.streamId)
-            } else {
-                Narrow.Topic(unreadStream.streamId, unreadStream.topic)
-            }
+            // Blank topic is general chat (Narrow.Topic with empty name), not Channel.
+            val narrow = Narrow.Topic(unreadStream.streamId, unreadStream.topic)
             conversations += InboxConversation(
                 narrow = narrow,
                 title = narrow.displayTitle(streamNames, userNames),

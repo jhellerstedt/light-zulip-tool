@@ -22,6 +22,105 @@ class UnreadSnapshotTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun blankTopicUnreadMapsToGeneralChatNotChannel() {
+        val response = json.decodeFromString<RegisterQueueResponse>(
+            """
+            {
+              "result": "success",
+              "queue_id": "queue-1",
+              "last_event_id": 10,
+              "subscriptions": [
+                {
+                  "stream_id": 59,
+                  "name": "general",
+                  "description": ""
+                }
+              ],
+              "messages": [],
+              "realm_users": [],
+              "unread_msgs": {
+                "count": 1,
+                "streams": [
+                  {
+                    "stream_id": 59,
+                    "topic": "",
+                    "unread_message_ids": [101]
+                  }
+                ],
+                "pms": [],
+                "huddles": []
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val store = ZulipStore(
+            account = StoredZulipAccount(
+                id = 1L,
+                realmUrl = "https://example.com",
+                realmName = "Example",
+                email = "user@example.com",
+                userId = 1,
+                zulipFeatureLevel = 0,
+            ),
+            client = ZulipClient("https://example.com", "user@example.com", "api-key"),
+        )
+
+        store.applyRegisterResponse(response)
+
+        assertEquals(setOf(59), store.unreadCounts.value.unreadStreamIds())
+        assertEquals(setOf(""), store.unreadCounts.value.unreadTopicNames(59))
+        assertEquals(Narrow.Topic(59, ""), store.inbox.value.single().narrow)
+
+        store.clearUnreadLocally(Narrow.Topic(59, ""))
+
+        assertEquals(emptyMap(), store.unreadCounts.value)
+        store.client.close()
+    }
+
+    @Test
+    fun legacyChannelUnreadRemapsOntoGeneralChatTopic() {
+        val store = ZulipStore(
+            account = StoredZulipAccount(
+                id = 1L,
+                realmUrl = "https://example.com",
+                realmName = "Example",
+                email = "user@example.com",
+                userId = 1,
+                zulipFeatureLevel = 0,
+            ),
+            client = ZulipClient("https://example.com", "user@example.com", "api-key"),
+        )
+        store.applyCachedSnapshot(
+            CachedAccountSnapshot(
+                streams = listOf(ZulipStream("general", 59, "", false)),
+                users = emptyList(),
+                conversations = listOf(
+                    CachedConversationEntity(
+                        accountId = 1L,
+                        narrowKey = Narrow.Channel(59).cacheKey(),
+                        title = "general",
+                        unreadCount = 2,
+                        lastMessageId = 101,
+                        lastMessageTimestamp = 101L,
+                        updatedAt = 0L,
+                    ),
+                ),
+                messagesByNarrow = emptyMap(),
+            ),
+        )
+
+        assertEquals(setOf(59), store.unreadCounts.value.unreadStreamIds())
+        assertEquals(setOf(""), store.unreadCounts.value.unreadTopicNames(59))
+        assertEquals(2, store.unreadCounts.value[Narrow.Topic(59, "").cacheKey()])
+        assertEquals(null, store.unreadCounts.value[Narrow.Channel(59).cacheKey()])
+
+        store.clearUnreadLocally(Narrow.Topic(59, ""))
+        assertEquals(emptyMap(), store.unreadCounts.value)
+        store.client.close()
+    }
+
+    @Test
     fun unreadStreamSnapshotPreservesTopicConversation() {
         val response = json.decodeFromString<RegisterQueueResponse>(
             """
