@@ -2,6 +2,8 @@ package com.jhellerstedt.zulip
 
 enum class NotificationAsteriskAction { Post, Clear }
 
+enum class NotificationAsteriskCommand { Post, Cancel, None }
+
 enum class NotificationPermission { Granted, Denied, Unavailable }
 
 /**
@@ -24,4 +26,23 @@ fun notificationAsteriskAction(
         NotificationAsteriskAction.Post
     } else {
         NotificationAsteriskAction.Clear
+    }
+
+/**
+ * LightOS plays a tone each time [LightNotifications.post] runs. Only post when the
+ * tool-wide unread mark newly appears. Always cancel when there is no unread so a
+ * stale notification cannot leave the tool-list asterisk up.
+ */
+fun notificationAsteriskCommand(
+    previous: NotificationAsteriskAction?,
+    next: NotificationAsteriskAction,
+): NotificationAsteriskCommand =
+    when (next) {
+        NotificationAsteriskAction.Post ->
+            if (previous == NotificationAsteriskAction.Post) {
+                NotificationAsteriskCommand.None
+            } else {
+                NotificationAsteriskCommand.Post
+            }
+        NotificationAsteriskAction.Clear -> NotificationAsteriskCommand.Cancel
     }

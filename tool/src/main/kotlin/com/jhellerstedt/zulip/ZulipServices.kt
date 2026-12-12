@@ -167,6 +167,7 @@ object ZulipServices {
         asteriskScope = scope
         val store = globalStore(context)
         scope.launch {
+            var previousAction: NotificationAsteriskAction? = null
             combine(
                 preferences(context).showNotificationAsterisk,
                 store.activeStore.flatMapLatest { active ->
@@ -180,11 +181,13 @@ object ZulipServices {
                     inactiveRealmHasUnread(context)
                 }
                 val granted = notificationPermissionGranted()
-                when (notificationAsteriskAction(enabled, anyUnread, granted)) {
-                    NotificationAsteriskAction.Post -> postToolListAsterisk(context)
-                    NotificationAsteriskAction.Clear ->
-                        context.notifications.cancel()
+                val next = notificationAsteriskAction(enabled, anyUnread, granted)
+                when (notificationAsteriskCommand(previousAction, next)) {
+                    NotificationAsteriskCommand.Post -> postToolListAsterisk(context)
+                    NotificationAsteriskCommand.Cancel -> context.notifications.cancel()
+                    NotificationAsteriskCommand.None -> Unit
                 }
+                previousAction = next
             }
         }
     }

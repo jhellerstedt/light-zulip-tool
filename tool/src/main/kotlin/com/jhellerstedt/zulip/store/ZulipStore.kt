@@ -300,23 +300,24 @@ class ZulipStore(
     }
 
     suspend fun markNarrowRead(narrow: Narrow) {
-        val key = narrow.cacheKey()
-        val unreadIds = (
+        val keys = narrow.unreadPersistenceKeys()
+        val unreadIds = keys.flatMap { key ->
             unreadIdsByNarrow[key].orEmpty() +
                 messagesByNarrow[key].orEmpty()
                     .filter { !it.flags.contains("read") }
                     .map { it.id }
-            ).distinct()
+        }.distinct()
+        // Clear the asterisk before the network round-trip so a slow or hung mark-read
+        // request cannot leave the tool-list mark up after the user opened the conversation.
+        clearUnreadLocally(narrow)
         if (unreadIds.isNotEmpty()) {
             runCatching { markMessagesRead(client, unreadIds) }
         }
-        clearUnreadLocally(narrow)
     }
 
     /** Drops the asterisk for this narrow once its messages are on screen. */
     internal fun clearUnreadLocally(narrow: Narrow) {
-        val keys = unreadKeysToClear(narrow)
-        keys.forEach { key ->
+        narrow.unreadPersistenceKeys().forEach { key ->
             messagesByNarrow[key]?.let { messages ->
                 messages.forEachIndexed { index, message ->
                     if (!message.flags.contains("read")) {
@@ -329,23 +330,6 @@ class ZulipStore(
         }
         publishUnread()
         rebuildInbox()
-    }
-
-    /**
-     * General chat uses [Narrow.Topic] with an empty name (`stream-empty-topic:`). Older
-     * snapshots wrongly stored that unread under [Narrow.Channel] (`stream:{id}:`). Clearing
-     * either form must drop both so the stream asterisk cannot outlive the topic list.
-     */
-    private fun unreadKeysToClear(narrow: Narrow): Set<String> = when (narrow) {
-        is Narrow.Topic if narrow.topic.isEmpty() -> setOf(
-            narrow.cacheKey(),
-            Narrow.Channel(narrow.streamId).cacheKey(),
-        )
-        is Narrow.Channel -> setOf(
-            narrow.cacheKey(),
-            Narrow.Topic(narrow.streamId, "").cacheKey(),
-        )
-        else -> setOf(narrow.cacheKey())
     }
 
     fun getMessagesFor(narrow: Narrow): List<ZulipMessage> =
@@ -521,10 +505,10 @@ class ZulipStore(
         unreadIdsByNarrow.clear()
         unreadLatestByStream.clear()
         unreadMsgs?.streams?.forEach { unreadStream ->
-            // Zulip always keys stream unreads by topic; a blank topic is general chat,
-            // not a whole-stream Channel narrow. Channel keys make the stream row show *
-            // while unreadTopicNames() returns nothing for the topic list.
-            val narrow = Narrow.Topic(unreadStream.streamId, unreadStream.topic)
+            // Zulip always keys stream unreads by topic; a blank/whitespace topic is
+            // general chat, not a whole-stream Channel narrow.
+            val topic = if (unreadStream.topic.isBlank()) "" else unreadStream.topic
+            val narrow = Narrow.Topic(unreadStream.streamId, topic)
             val key = narrow.cacheKey()
             rememberUnread(key, unreadStream.unreadIds)
             val latestUnread = unreadStream.unreadIds.maxOrNull() ?: 0

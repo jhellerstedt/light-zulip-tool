@@ -87,9 +87,25 @@ sealed class Narrow {
 }
 
 fun Narrow.normalized(): Narrow = when (this) {
-    is Narrow.Topic -> this
+    is Narrow.Topic -> if (topic.isBlank()) Narrow.Topic(streamId, "") else this
     is Narrow.Channel -> this
     is Narrow.Dm -> Narrow.Dm(userIds.distinct().sorted())
+}
+
+/**
+ * Cache keys that may hold unread for this narrow. General chat is stored under the
+ * empty-topic key; older builds also wrote whole-stream Channel keys for the same unread.
+ */
+fun Narrow.unreadPersistenceKeys(): Set<String> = when (val narrow = normalized()) {
+    is Narrow.Topic if narrow.topic.isEmpty() -> setOf(
+        narrow.cacheKey(),
+        Narrow.Channel(narrow.streamId).cacheKey(),
+    )
+    is Narrow.Channel -> setOf(
+        narrow.cacheKey(),
+        Narrow.Topic(narrow.streamId, "").cacheKey(),
+    )
+    else -> setOf(narrow.cacheKey())
 }
 
 fun Narrow.cacheKey(): String = when (val narrow = normalized()) {

@@ -196,7 +196,9 @@ class GlobalStore(
         val store = activeStore.value ?: return
         store.markNarrowRead(narrow)
         withContext(Dispatchers.IO) {
-            cacheRepository.clearConversationUnread(store.account.id, narrow.cacheKey())
+            narrow.unreadPersistenceKeys().forEach { key ->
+                cacheRepository.clearConversationUnread(store.account.id, key)
+            }
         }
     }
 
