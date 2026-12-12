@@ -29,9 +29,10 @@ fun notificationAsteriskAction(
     }
 
 /**
- * LightOS plays a tone each time [LightNotifications.post] runs. Only post when the
- * tool-wide unread mark newly appears. Always cancel when there is no unread so a
- * stale notification cannot leave the tool-list asterisk up.
+ * LightOS plays a tone each time [com.thelightphone.sdk.LightNotifications.post] runs.
+ * Only post when the tool-wide unread mark newly appears. Always cancel when there is no
+ * unread so a stale notification cannot leave the tool-list asterisk up. Periodic background
+ * refresh must use this so a still-unread realm does not re-tone every 15 minutes.
  */
 fun notificationAsteriskCommand(
     previous: NotificationAsteriskAction?,

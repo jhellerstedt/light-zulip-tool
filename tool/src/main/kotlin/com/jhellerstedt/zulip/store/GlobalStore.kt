@@ -352,6 +352,28 @@ class GlobalStore(
         }
     }
 
+    /**
+     * Re-register a throwaway store for every account so Room picks up a fresh unread
+     * snapshot. Used by the closed-tool periodic job; does not touch the live poller.
+     */
+    suspend fun refreshCachedUnreadsForAllAccounts() {
+        val accounts = withContext(Dispatchers.IO) { accountRepository.getAllAccounts() }
+        accounts.forEach { account ->
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val apiKey = accountRepository.getApiKey(account.id) ?: return@withContext
+                    val client = ZulipClient(account.realmUrl, account.email, apiKey)
+                    try {
+                        val tempStore = ZulipStore(account, client)
+                        coordinator.register(tempStore).getOrThrow()
+                    } finally {
+                        client.close()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun switchAccount(accountId: Long): Result<ZulipStore> = switchMutex.withLock {
         runCatching { switchAccountLocked(accountId) }
     }
