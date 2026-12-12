@@ -42,6 +42,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
@@ -271,8 +272,12 @@ class ZulipHomeViewModelTest {
         )
         val viewModel = ZulipHomeViewModel(globalStore)
 
-        val state = withTimeout(1_000) {
-            viewModel.uiState.first { it.accountCount == 1 }
+        // refreshAccountCount uses Dispatchers.IO. withTimeout inside runTest is virtual
+        // time and can fire before that real dispatcher returns; wait on wall clock instead.
+        val state = withContext(Dispatchers.Default) {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.accountCount == 1 }
+            }
         }
         assertEquals(false, state.showHome)
     }
@@ -282,8 +287,10 @@ class ZulipHomeViewModelTest {
         val globalStore = buildGlobalStore(InMemoryOutboxDao(), scope = backgroundScope)
         val viewModel = ZulipHomeViewModel(globalStore)
 
-        val state = withTimeout(1_000) {
-            viewModel.uiState.first { it.showHome }
+        val state = withContext(Dispatchers.Default) {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.showHome }
+            }
         }
         assertEquals(true, state.showHome)
     }

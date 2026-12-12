@@ -142,6 +142,9 @@ class MessageListViewModel internal constructor(
     fun loadMessages() {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            // Drop the conversation/tool asterisk as soon as this narrow is opened, even if
+            // the messages request is slow (empty/general-chat topics were hanging the mark).
+            markRead()
             val cached = cachedMessages()
             publishMessages(cached)
             refreshMessages()
@@ -153,7 +156,6 @@ class MessageListViewModel internal constructor(
                             connectionState = ConnectionState.ONLINE,
                         )
                     }
-                    markRead()
                 }
                 .onFailure { error ->
                     _uiState.update {
@@ -166,9 +168,6 @@ class MessageListViewModel internal constructor(
                                 null
                             },
                         )
-                    }
-                    if (cached.isNotEmpty()) {
-                        markRead()
                     }
                 }
         }

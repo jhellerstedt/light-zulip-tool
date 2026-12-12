@@ -35,14 +35,22 @@ import com.jhellerstedt.zulip.ZulipServices
 @InitialScreen
 class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
     private val autoRestoreActiveAccount: Boolean
+    private val isColdStart: Boolean
 
-    constructor(sealedActivity: SealedLightActivity) : this(sealedActivity, true)
+    constructor(sealedActivity: SealedLightActivity) : this(sealedActivity, false, true)
 
     constructor(
         sealedActivity: SealedLightActivity,
         autoRestoreActiveAccount: Boolean,
+    ) : this(sealedActivity, autoRestoreActiveAccount, false)
+
+    private constructor(
+        sealedActivity: SealedLightActivity,
+        autoRestoreActiveAccount: Boolean,
+        isColdStart: Boolean,
     ) : super(sealedActivity) {
         this.autoRestoreActiveAccount = autoRestoreActiveAccount
+        this.isColdStart = isColdStart
     }
 
     override val viewModelClass: Class<ChooseAccountViewModel>
@@ -70,7 +78,7 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
         LaunchedEffect(state.navigateHome) {
             if (state.navigateHome) {
                 viewModel.consumeNavigateHome()
-                when (accountSwitchLanding(autoRestoreActiveAccount)) {
+                when (accountSwitchLanding(autoRestoreActiveAccount || isColdStart)) {
                     AccountSwitchLanding.NewMenu ->
                         navigateTo(screenFactory = { ZulipHomeScreen(it) })
                     AccountSwitchLanding.ExistingMenu -> {
@@ -171,6 +179,14 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                                 text = "ADD",
                                 onClick = viewModel::startAddAccount,
                             ),
+                            if (!state.isLoading && state.accounts.isNotEmpty() && !state.isRefreshing) {
+                                LightBarButton.LightIcon(
+                                    icon = LightIcons.REFRESH,
+                                    onClick = viewModel::refreshAllRealms,
+                                )
+                            } else {
+                                null
+                            },
                             if (
                                 !state.isLoading &&
                                 state.accounts.size == 1 &&
@@ -181,7 +197,6 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                             } else {
                                 null
                             },
-                            null,
                         ),
                     )
                 }

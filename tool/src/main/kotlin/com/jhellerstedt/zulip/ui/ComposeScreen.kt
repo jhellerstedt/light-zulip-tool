@@ -259,6 +259,23 @@ class ComposeScreen(
                     } else {
                     LightTopBar(
                         center = LightTopBarCenter.Text(state.title),
+                        rightButton = if (state.isSending) {
+                            null
+                        } else {
+                            LightBarButton.LightIcon(
+                                icon = LightIcons.SEND,
+                                onClick = {
+                                    viewModel.sendMessage(
+                                        formatMessageWithMentions(
+                                            text = textFieldState.text.toString(),
+                                            tokens = mentionTokens,
+                                            currentAccountId = state.mentionTokenAccountId,
+                                        ),
+                                    )
+                                },
+                                contentDescription = "Send",
+                            )
+                        },
                         modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
 
@@ -308,11 +325,6 @@ class ComposeScreen(
                     LightBottomBar(
                         items = listOf(
                             LightBarButton.LightIcon(
-                                icon = LightIcons.BACK,
-                                onClick = if (state.isSending) null else { { goBack() } },
-                                contentDescription = "Back",
-                            ),
-                            LightBarButton.LightIcon(
                                 icon = LightIcons.MEDIA,
                                 onClick = if (state.isSending) {
                                     null
@@ -321,21 +333,11 @@ class ComposeScreen(
                                 },
                                 contentDescription = "Add photo",
                             ),
-                            LightBarButton.Text(
-                                text = if (state.isSending) "QUEUEING" else "SEND",
-                                onClick = if (state.isSending) {
-                                    null
-                                } else {
-                                    {
-                                        viewModel.sendMessage(
-                                            formatMessageWithMentions(
-                                                text = textFieldState.text.toString(),
-                                                tokens = mentionTokens,
-                                                currentAccountId = state.mentionTokenAccountId,
-                                            ),
-                                        )
-                                    }
-                                },
+                            null,
+                            LightBarButton.LightIcon(
+                                icon = LightIcons.CLOSE,
+                                onClick = if (state.isSending) null else { { goBack() } },
+                                contentDescription = "Close",
                             ),
                         ),
                     )
@@ -550,9 +552,8 @@ private fun ComposeMessageEditor(
             .onSizeChanged { viewportHeightPx = it.height }
             .padding(horizontal = 2f.gridUnitsAsDp()),
         scrollState = scrollState,
-        // Dragging the text moves the caret. The bar and the follow scroll move the message.
-        userScrollEnabled = false,
     ) {
+        // Dragging the text moves the caret. The bar and the follow scroll move the message.
         Box(
             modifier = Modifier
                 .fillMaxWidth()

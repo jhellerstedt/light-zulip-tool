@@ -7,8 +7,11 @@ import com.jhellerstedt.zulip.api.models.GetMessagesResponse
 import com.jhellerstedt.zulip.api.models.RegisterQueueResponse
 import com.jhellerstedt.zulip.api.models.SendMessageResponse
 import com.jhellerstedt.zulip.api.models.StreamTopicsResponse
+import com.jhellerstedt.zulip.api.models.UnreadMsgs
+import com.jhellerstedt.zulip.api.models.UnreadStream
 import com.jhellerstedt.zulip.api.models.UploadFileResponse
 import com.jhellerstedt.zulip.api.models.ZulipMessage
+import com.jhellerstedt.zulip.api.models.ZulipStream
 import com.jhellerstedt.zulip.data.CachedConversationEntity
 import com.jhellerstedt.zulip.data.CachedMessageEntity
 import com.jhellerstedt.zulip.data.CachedStreamEntity
@@ -29,6 +32,7 @@ import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.OutboxScheduler
 import com.jhellerstedt.zulip.store.PendingUploadAttachment
 import com.jhellerstedt.zulip.store.cacheKey
+import com.jhellerstedt.zulip.ui.realmHasUnread
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -43,6 +47,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -124,6 +129,63 @@ class GlobalStoreTest {
         globalStore.resumeEventSync()
         runCurrent()
         assertEquals(listOf("queue-b", "queue-b"), gateway.eventsCalls)
+        store.client.close()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshAccountsUnreadsClearsActiveRealmLiveAsteriskWhenDesktopRead() = runTest {
+        val gateway = FakeGlobalGateway()
+        gateway.nextRegisterResponse = RegisterQueueResponse(
+            result = "success",
+            queueId = "queue-unread",
+            subscriptions = listOf(ZulipStream(name = "general", streamId = 59)),
+            unreadMsgs = UnreadMsgs(
+                count = 1,
+                streams = listOf(
+                    UnreadStream(streamId = 59, topic = "chat", unreadMessageIds = listOf(101)),
+                ),
+            ),
+        )
+        val globalStore = GlobalStore(
+            accountRepository = FakeAccountStore(listOf(fixtureAccount(id = 1L, email = "a@example.com"))),
+            cacheRepository = ZulipCacheRepository(FakeGlobalCacheDao(), nowMillis = { now }),
+            gateway = gateway,
+            scope = backgroundScope,
+        )
+
+        val store = globalStore.switchAccount(1L).getOrThrow()
+        runCurrent()
+        assertTrue(store.unreadCounts.value.isNotEmpty())
+        assertTrue(
+            realmHasUnread(
+                accountId = 1L,
+                activeAccountId = 1L,
+                activeUnreadCounts = store.unreadCounts.value,
+                cachedUnreadAccountIds = emptySet(),
+            ),
+        )
+
+        // Desktop marked everything read; realm-list refresh must update the live store,
+        // not only a throwaway temp store / Room cache.
+        gateway.nextRegisterResponse = RegisterQueueResponse(
+            result = "success",
+            queueId = "queue-read",
+            subscriptions = listOf(ZulipStream(name = "general", streamId = 59)),
+            unreadMsgs = UnreadMsgs(count = 0),
+        )
+        globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
+        runCurrent()
+
+        assertEquals(emptyMap(), store.unreadCounts.value)
+        assertFalse(
+            realmHasUnread(
+                accountId = 1L,
+                activeAccountId = 1L,
+                activeUnreadCounts = store.unreadCounts.value,
+                cachedUnreadAccountIds = globalStore.cachedUnreadAccountIds(excludingAccountId = 1L),
+            ),
+        )
         store.client.close()
     }
 

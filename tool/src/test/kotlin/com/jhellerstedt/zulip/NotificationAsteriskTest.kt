@@ -46,6 +46,42 @@ class NotificationAsteriskTest {
     }
 
     @Test
+    fun notificationCommandPostsOnceAndAlwaysCancelsWhenClear() {
+        assertEquals(
+            NotificationAsteriskCommand.Post,
+            notificationAsteriskCommand(previous = null, next = NotificationAsteriskAction.Post),
+        )
+        assertEquals(
+            NotificationAsteriskCommand.None,
+            notificationAsteriskCommand(
+                previous = NotificationAsteriskAction.Post,
+                next = NotificationAsteriskAction.Post,
+            ),
+        )
+        assertEquals(
+            NotificationAsteriskCommand.Cancel,
+            notificationAsteriskCommand(
+                previous = NotificationAsteriskAction.Post,
+                next = NotificationAsteriskAction.Clear,
+            ),
+        )
+        assertEquals(
+            NotificationAsteriskCommand.Cancel,
+            notificationAsteriskCommand(
+                previous = NotificationAsteriskAction.Clear,
+                next = NotificationAsteriskAction.Clear,
+            ),
+        )
+        assertEquals(
+            NotificationAsteriskCommand.Post,
+            notificationAsteriskCommand(
+                previous = NotificationAsteriskAction.Clear,
+                next = NotificationAsteriskAction.Post,
+            ),
+        )
+    }
+
+    @Test
     fun blockedNotificationPermissionDoesNotOpenThePrompt() {
         assertTrue(launchNotificationPermissionPrompt(NotificationPermission.Denied))
         assertFalse(launchNotificationPermissionPrompt(NotificationPermission.Granted))

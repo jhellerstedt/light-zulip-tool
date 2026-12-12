@@ -20,6 +20,7 @@ data class ChooseAccountUiState(
     val accounts: List<StoredZulipAccount> = emptyList(),
     val unreadAccountIds: Set<Long> = emptySet(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val navigateHome: Boolean = false,
     val navigateLogin: Boolean = false,
     val errorMessage: String? = null,
@@ -40,6 +41,12 @@ class ChooseAccountViewModel(
                 .flatMapLatest { store -> store?.unreadCounts ?: flowOf(emptyMap()) }
                 .collect { publishRealmUnread() }
         }
+        viewModelScope.launch {
+            globalStore.accountRefreshTrigger.collect {
+                // Background refresh completed, update unread status
+                publishRealmUnread()
+            }
+        }
     }
 
     fun initialize() {
@@ -56,8 +63,13 @@ class ChooseAccountViewModel(
                 return@launch
             }
             _uiState.update { it.copy(accounts = accounts, isLoading = false) }
+            
+            // First publish with cached data to show the UI immediately
             publishRealmUnread()
+            
             if (!autoRestoreActiveAccount) {
+                // Don't auto-navigate - let user choose realm
+                // User can manually refresh with the REFRESH button
                 return@launch
             }
             withContext(Dispatchers.IO) { globalStore.initialize() }
@@ -104,6 +116,22 @@ class ChooseAccountViewModel(
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun refreshAllRealms() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    // Refresh ALL accounts including active to pick up changes from other devices
+                    globalStore.refreshAccountsUnreads(excludeActiveAccount = false)
+                }
+                publishRealmUnread()
+            }.onFailure { error ->
+                _uiState.update { it.copy(errorMessage = "Refresh failed: ${error.message}") }
+            }
+            _uiState.update { it.copy(isRefreshing = false) }
+        }
     }
 
     private suspend fun publishRealmUnread() {
