@@ -1,5 +1,6 @@
 package com.jhellerstedt.zulip
 
+import android.annotation.SuppressLint
 import com.jhellerstedt.zulip.api.DefaultZulipGateway
 import com.jhellerstedt.zulip.api.ZulipClient
 import com.jhellerstedt.zulip.api.ZulipGateway
@@ -7,13 +8,14 @@ import com.jhellerstedt.zulip.data.AccountRepository
 import com.jhellerstedt.zulip.data.FileOutboxFileStore
 import com.jhellerstedt.zulip.data.ZulipCacheRepository
 import com.jhellerstedt.zulip.data.ZulipDatabase
+import com.jhellerstedt.zulip.data.ZulipOutboxRepository
 import com.jhellerstedt.zulip.data.ZulipPreferences
 import com.jhellerstedt.zulip.store.GlobalStore
 import com.jhellerstedt.zulip.store.LightOutboxScheduler
 import com.jhellerstedt.zulip.store.OutboxScheduler
 import com.jhellerstedt.zulip.store.ZulipOutboxProcessor
 import com.jhellerstedt.zulip.store.ZulipSyncCoordinator
-import com.jhellerstedt.zulip.data.ZulipOutboxRepository
+import com.jhellerstedt.zulip.store.ensurePeriodicUnreadRefresh
 import com.thelightphone.sdk.SealedLightContext
 import com.thelightphone.sdk.buildDatabase
 import com.thelightphone.sdk.checkPermission
@@ -64,6 +66,12 @@ object ZulipServices {
     private val asteriskPoke = MutableStateFlow(0)
     private var asteriskScope: CoroutineScope? = null
     private var notificationPermissionRequested = false
+
+    @Volatile
+    private var previousAsteriskAction: NotificationAsteriskAction? = null
+
+    @Volatile
+    private var periodicUnreadScheduled = false
 
     fun database(context: SealedLightContext): ZulipDatabase {
         return database ?: synchronized(this) {
@@ -176,21 +184,40 @@ object ZulipServices {
                 enabled to counts.values.any { it > 0 }
             }.collect { (enabled, activeUnread) ->
                 val anyUnread = activeUnread || withContext(Dispatchers.IO) {
-                    inactiveRealmHasUnread(context)
+                    anyCachedRealmHasUnread(context)
                 }
-                val granted = notificationPermissionGranted()
-                when (notificationAsteriskAction(enabled, anyUnread, granted)) {
-                    NotificationAsteriskAction.Post ->
-                        context.notifications.post("Zulip", "Unread messages")
-                    NotificationAsteriskAction.Clear ->
-                        context.notifications.cancel()
-                }
+                applyNotificationAsterisk(context, enabled, anyUnread)
             }
         }
     }
 
     fun pokeNotificationAsterisk() {
         asteriskPoke.value += 1
+    }
+
+    fun ensurePeriodicUnreadCheck(context: SealedLightContext) {
+        if (periodicUnreadScheduled) return
+        if (ensurePeriodicUnreadRefresh(context)) {
+            periodicUnreadScheduled = true
+        }
+    }
+
+    /**
+     * Closed-tool path: refresh every account into Room without touching the live poller.
+     */
+    suspend fun refreshCachedUnreadsForAllAccounts(context: SealedLightContext) {
+        globalStore(context).refreshCachedUnreadsForAllAccounts()
+    }
+
+    /**
+     * After a background unread refresh, post/cancel the tool-list mark from Room so the
+     * asterisk can update while no screen is open. Uses edge-triggered post to avoid tones.
+     */
+    suspend fun syncToolListAsteriskFromCache(context: SealedLightContext) {
+        val enabled = preferences(context).showNotificationAsterisk.first()
+        val anyUnread = anyCachedRealmHasUnread(context)
+        applyNotificationAsterisk(context, enabled, anyUnread)
+        pokeNotificationAsterisk()
     }
 
     fun requestNotificationPermissionIfNeeded(
@@ -220,15 +247,37 @@ object ZulipServices {
         }
     }
 
-    private suspend fun inactiveRealmHasUnread(context: SealedLightContext): Boolean {
-        val activeId = globalStore(context).activeAccount.value?.id
-        return accountRepository(context).getAllAccounts().any { account ->
-            account.id != activeId && cacheRepository(context).hasUnread(account.id)
+    private suspend fun anyCachedRealmHasUnread(context: SealedLightContext): Boolean =
+        accountRepository(context).getAllAccounts().any { account ->
+            cacheRepository(context).hasUnread(account.id)
         }
-    }
 
     private suspend fun notificationPermissionGranted(): Boolean =
         notificationPermission() == NotificationPermission.Granted
+
+    private suspend fun applyNotificationAsterisk(
+        context: SealedLightContext,
+        enabled: Boolean,
+        anyUnread: Boolean,
+    ) {
+        val granted = notificationPermissionGranted()
+        val next = notificationAsteriskAction(enabled, anyUnread, granted)
+        when (notificationAsteriskCommand(previousAsteriskAction, next)) {
+            NotificationAsteriskCommand.Post -> postToolListAsterisk(context)
+            NotificationAsteriskCommand.Cancel -> context.notifications.cancel()
+            NotificationAsteriskCommand.None -> Unit
+        }
+        previousAsteriskAction = next
+    }
+
+    /**
+     * Permission is checked via [notificationPermissionGranted] before this runs.
+     * Lint cannot see that LightOS checkPermission path.
+     */
+    @SuppressLint("MissingPermission")
+    private fun postToolListAsterisk(context: SealedLightContext) {
+        context.notifications.post("Zulip", "Unread messages")
+    }
 
     fun globalStore(context: SealedLightContext): GlobalStore {
         return globalStore ?: synchronized(this) {
@@ -241,7 +290,10 @@ object ZulipServices {
                 deliverOutbox = { accountId ->
                     outboxProcessor(context).process(accountId)
                 },
-            ).also { globalStore = it }
+            ).also {
+                globalStore = it
+                ensurePeriodicUnreadCheck(context)
+            }
         }
     }
 
