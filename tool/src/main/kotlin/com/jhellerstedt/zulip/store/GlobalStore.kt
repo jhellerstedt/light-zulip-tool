@@ -307,7 +307,11 @@ class GlobalStore(
     /**
      * Refresh unread counts for all realms (or all inactive realms) by registering temporary
      * event queues to fetch fresh unread data and update the cache.
-     * 
+     *
+     * The open realm's asterisk reads live [ZulipStore.unreadCounts], not the Room cache.
+     * Refreshing that account must re-register the live store (not a throwaway temp store),
+     * or a desktop mark-read would update the cache while the realm-list asterisk stayed.
+     *
      * @param excludeActiveAccount If true, skip the active account (default behavior for
      *        refreshAllInactiveRealms). If false, refresh all accounts including the active one.
      */
@@ -316,22 +320,35 @@ class GlobalStore(
         val accounts = withContext(Dispatchers.IO) {
             accountRepository.getAllAccounts().filter { it.id != activeAccountId }
         }
-        
+
         accounts.forEach { account ->
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val apiKey = accountRepository.getApiKey(account.id)
-                        ?: return@withContext
-                    val client = ZulipClient(account.realmUrl, account.email, apiKey)
-                    val tempStore = ZulipStore(account, client)
-                    coordinator.register(tempStore)
-                    client.close()
+                    refreshAccountUnreadLocked(account)
                 }
-            }.onFailure { error ->
+            }.onFailure {
                 // Silently ignore failures for individual realms - this is a background refresh
                 // and we don't want to block the UI or show errors for realms that might be
                 // temporarily unreachable.
             }
+        }
+    }
+
+    private suspend fun refreshAccountUnreadLocked(account: StoredZulipAccount) {
+        val active = _activeStore.value
+        if (active != null && active.account.id == account.id) {
+            poller.stop()
+            coordinator.register(active).getOrThrow()
+            startEventSyncIfNeeded(active)
+            return
+        }
+        val apiKey = accountRepository.getApiKey(account.id) ?: return
+        val client = ZulipClient(account.realmUrl, account.email, apiKey)
+        try {
+            val tempStore = ZulipStore(account, client)
+            coordinator.register(tempStore).getOrThrow()
+        } finally {
+            client.close()
         }
     }
 
