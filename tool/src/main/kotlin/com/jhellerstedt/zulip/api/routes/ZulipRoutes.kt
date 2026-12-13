@@ -144,24 +144,32 @@ suspend fun getMessages(
     return json.decodeFromString(body)
 }
 
-internal fun messageFormParams(narrow: Narrow, content: String): Map<String, String> = when (narrow) {
-    is Narrow.Topic -> mapOf(
-        "type" to "stream",
-        "to" to narrow.streamId.toString(),
-        "topic" to narrow.topic,
-        "content" to content,
-    )
-    is Narrow.Channel -> mapOf(
-        "type" to "stream",
-        "to" to narrow.streamId.toString(),
-        "topic" to "general",
-        "content" to content,
-    )
-    is Narrow.Dm -> mapOf(
-        "type" to "direct",
-        "to" to json.encodeToString(narrow.userIds),
-        "content" to content,
-    )
+internal fun messageFormParams(narrow: Narrow, content: String): Map<String, String> {
+    // API clients do not get "sent by me ⇒ read" by default; ask the server to mark
+    // the sender's copy read so the echo event / unread_msgs never treat it as new mail.
+    val readBySender = "read_by_sender" to "true"
+    return when (narrow) {
+        is Narrow.Topic -> mapOf(
+            "type" to "stream",
+            "to" to narrow.streamId.toString(),
+            "topic" to narrow.topic,
+            "content" to content,
+            readBySender,
+        )
+        is Narrow.Channel -> mapOf(
+            "type" to "stream",
+            "to" to narrow.streamId.toString(),
+            "topic" to "general",
+            "content" to content,
+            readBySender,
+        )
+        is Narrow.Dm -> mapOf(
+            "type" to "direct",
+            "to" to json.encodeToString(narrow.userIds),
+            "content" to content,
+            readBySender,
+        )
+    }
 }
 
 suspend fun sendMessage(

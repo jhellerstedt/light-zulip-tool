@@ -154,13 +154,13 @@ class ZulipStore(
      */
     fun projectedConversationForEvent(event: com.jhellerstedt.zulip.api.models.ZulipEvent): InboxConversation? {
         if (event.type != "message") return null
-        val message = event.message ?: return null
+        val message = event.messageWithEventFlags() ?: return null
         val narrow = narrowForMessage(message) ?: return null
         val key = narrow.cacheKey()
         val streamNames = streams.mapValues { it.value.name }
         val userNames = users.mapValues { it.value.fullName }
         val currentUnread = unreadByNarrow[key] ?: 0
-        val projectedUnread = if (!message.flags.contains("read")) currentUnread + 1 else currentUnread
+        val projectedUnread = if (countsTowardUnread(message)) currentUnread + 1 else currentUnread
         return InboxConversation(
             narrow = narrow,
             title = narrow.displayTitle(streamNames, userNames),
@@ -225,7 +225,7 @@ class ZulipStore(
             lastEventId = event.id
         }
         when (event.type) {
-            "message" -> event.message?.let {
+            "message" -> event.messageWithEventFlags()?.let {
                 addMessage(it)
                 updateRecentDirectMessages(it)
             }
@@ -445,13 +445,25 @@ class ZulipStore(
             list.sortBy { it.id }
         }
         rememberStreamActivity(message)
-        if (!message.flags.contains("read")) {
+        if (countsTowardUnread(message)) {
             val ids = unreadIdsByNarrow.getOrPut(key) { mutableSetOf() }
             if (ids.add(message.id)) {
                 unreadByNarrow[key] = (unreadByNarrow[key] ?: 0) + 1
             }
         }
     }
+
+    /**
+     * Own sends and already-read messages must not raise asterisks. Zulip may put `"read"`
+     * only on the event's [ZulipEvent.flags]; [messageWithEventFlags] merges that in first.
+     */
+    private fun countsTowardUnread(message: ZulipMessage): Boolean {
+        if (message.flags.contains("read")) return false
+        val senderId = message.senderId ?: message.sender?.userId
+        if (senderId != null && senderId == account.userId) return false
+        return true
+    }
+
 
     private fun applyReactionEvent(event: com.jhellerstedt.zulip.api.models.ZulipEvent) {
         val messageId = event.messageId ?: return

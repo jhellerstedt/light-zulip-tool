@@ -9,6 +9,7 @@ import com.jhellerstedt.zulip.api.models.ZulipUser
 import com.jhellerstedt.zulip.store.InboxConversation
 import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.cacheKey
+import com.jhellerstedt.zulip.store.messageWithEventFlags
 import com.jhellerstedt.zulip.store.narrowFromCacheKey
 import com.jhellerstedt.zulip.util.withReactionEvent
 import kotlinx.serialization.encodeToString
@@ -134,18 +135,21 @@ class ZulipCacheRepository(
     suspend fun applyEvent(accountId: Long, event: ZulipEvent, conversation: InboxConversation?) {
         val cachedAt = nowMillis()
         when (event.type) {
-            "message" -> if (event.message != null && conversation != null) {
-                dao.upsertMessages(
-                    listOf(
-                        CachedMessageEntity(
-                            accountId = accountId,
-                            messageId = event.message.id,
-                            narrowKey = conversation.narrow.cacheKey(),
-                            payloadJson = json.encodeToString(event.message),
-                            cachedAt = cachedAt,
+            "message" -> {
+                val message = event.messageWithEventFlags()
+                if (message != null && conversation != null) {
+                    dao.upsertMessages(
+                        listOf(
+                            CachedMessageEntity(
+                                accountId = accountId,
+                                messageId = message.id,
+                                narrowKey = conversation.narrow.cacheKey(),
+                                payloadJson = json.encodeToString(message),
+                                cachedAt = cachedAt,
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
             }
             "update_message_flags" -> if (event.operation == "add" && event.flag == "read") {
                 event.messages.orEmpty().forEach { messageId ->
@@ -163,7 +167,7 @@ class ZulipCacheRepository(
         }
         // Only message events may rewrite conversation unread rows. Reactions must not.
         if (conversation != null && event.type == "message") {
-            val message = event.message
+            val message = event.messageWithEventFlags()
             dao.upsertConversations(
                 listOf(
                     CachedConversationEntity(
