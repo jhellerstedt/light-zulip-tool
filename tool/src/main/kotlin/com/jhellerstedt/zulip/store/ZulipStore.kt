@@ -147,8 +147,13 @@ class ZulipStore(
     /**
      * Computes the [InboxConversation] projection an event would produce, without mutating
      * any state. Callers can use this to persist cache rows before [handleEvent] updates memory.
+     *
+     * Only real [message][com.jhellerstedt.zulip.api.models.ZulipEvent.type] events count toward
+     * unread. Reaction (and other) events must not invent an unread conversation even if a
+     * payload happens to include a nested message object.
      */
     fun projectedConversationForEvent(event: com.jhellerstedt.zulip.api.models.ZulipEvent): InboxConversation? {
+        if (event.type != "message") return null
         val message = event.message ?: return null
         val narrow = narrowForMessage(message) ?: return null
         val key = narrow.cacheKey()

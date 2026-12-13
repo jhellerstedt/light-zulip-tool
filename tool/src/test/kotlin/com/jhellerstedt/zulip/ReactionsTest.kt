@@ -73,6 +73,52 @@ class ReactionsTest {
         }
     }
 
+    @Test
+    fun reactionEventDoesNotProjectUnreadEvenWithNestedMessage() {
+        val store = store()
+        try {
+            val nested = ZulipMessage(
+                id = 9,
+                type = "stream",
+                content = "hi",
+                streamId = 4,
+                subject = "general",
+                // Missing "read" would look like a new unread if projected.
+                flags = emptyList(),
+            )
+            assertEquals(
+                null,
+                store.projectedConversationForEvent(
+                    ZulipEvent(
+                        type = "reaction",
+                        op = "add",
+                        userId = 3,
+                        messageId = 9,
+                        emojiName = "heart",
+                        emojiCode = "2764",
+                        reactionType = "unicode_emoji",
+                        message = nested,
+                    ),
+                ),
+            )
+            store.handleEvent(
+                ZulipEvent(
+                    type = "reaction",
+                    op = "add",
+                    userId = 3,
+                    messageId = 9,
+                    emojiName = "heart",
+                    emojiCode = "2764",
+                    reactionType = "unicode_emoji",
+                    message = nested,
+                ),
+            )
+            assertTrue(store.unreadCounts.value.isEmpty())
+        } finally {
+            store.client.close()
+        }
+    }
+
     private fun store(): ZulipStore = ZulipStore(
         account = StoredZulipAccount(
             id = 1L,

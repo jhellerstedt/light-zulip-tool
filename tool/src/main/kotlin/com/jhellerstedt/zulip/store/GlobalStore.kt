@@ -199,6 +199,11 @@ class GlobalStore(
             narrow.unreadPersistenceKeys().forEach { key ->
                 cacheRepository.clearConversationUnread(store.account.id, key)
             }
+            // Live is empty for this account → drop any leftover Room unread rows so a later
+            // closed-tool cache sync cannot resurrect the tool-list asterisk.
+            if (store.unreadCounts.value.isEmpty()) {
+                cacheRepository.clearAllConversationUnreads(store.account.id)
+            }
         }
     }
 

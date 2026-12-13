@@ -183,8 +183,10 @@ object ZulipServices {
             ) { enabled, counts, _ ->
                 enabled to counts.values.any { it > 0 }
             }.collect { (enabled, activeUnread) ->
+                // Active realm follows live counts. Cache is only for other realms — otherwise
+                // a 15-minute Room snapshot keeps the tool-list mark up after the user reads.
                 val anyUnread = activeUnread || withContext(Dispatchers.IO) {
-                    anyCachedRealmHasUnread(context)
+                    inactiveCachedRealmHasUnread(context)
                 }
                 applyNotificationAsterisk(context, enabled, anyUnread)
             }
@@ -212,11 +214,20 @@ object ZulipServices {
     /**
      * After a background unread refresh, post/cancel the tool-list mark from Room so the
      * asterisk can update while no screen is open. Uses edge-triggered post to avoid tones.
+     * If the tool is open with a live store, prefer live counts for the active realm.
      */
     suspend fun syncToolListAsteriskFromCache(context: SealedLightContext) {
         val enabled = preferences(context).showNotificationAsterisk.first()
-        val anyUnread = anyCachedRealmHasUnread(context)
-        applyNotificationAsterisk(context, enabled, anyUnread)
+        val active = globalStore(context).activeStore.value
+        val liveUnread = active?.unreadCounts?.value?.let { counts ->
+            counts.values.any { it > 0 }
+        } ?: false
+        val cachedUnread = if (active != null) {
+            inactiveCachedRealmHasUnread(context)
+        } else {
+            anyCachedRealmHasUnread(context)
+        }
+        applyNotificationAsterisk(context, enabled, liveUnread || cachedUnread)
         pokeNotificationAsterisk()
     }
 
@@ -251,6 +262,13 @@ object ZulipServices {
         accountRepository(context).getAllAccounts().any { account ->
             cacheRepository(context).hasUnread(account.id)
         }
+
+    private suspend fun inactiveCachedRealmHasUnread(context: SealedLightContext): Boolean {
+        val activeId = globalStore(context).activeAccount.value?.id
+        return accountRepository(context).getAllAccounts().any { account ->
+            account.id != activeId && cacheRepository(context).hasUnread(account.id)
+        }
+    }
 
     private suspend fun notificationPermissionGranted(): Boolean =
         notificationPermission() == NotificationPermission.Granted

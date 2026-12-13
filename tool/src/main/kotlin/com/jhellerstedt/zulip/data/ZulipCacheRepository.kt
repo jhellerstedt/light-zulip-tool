@@ -68,6 +68,15 @@ class ZulipCacheRepository(
         dao.updateConversationUnreadCount(accountId, narrowKey, 0)
     }
 
+    /** Zero every conversation unread row for [accountId] (used when live unread is fully cleared). */
+    suspend fun clearAllConversationUnreads(accountId: Long) {
+        dao.conversations(accountId).forEach { row ->
+            if (row.unreadCount > 0) {
+                dao.updateConversationUnreadCount(accountId, row.narrowKey, 0)
+            }
+        }
+    }
+
     suspend fun replaceRegisterSnapshot(
         accountId: Long,
         response: RegisterQueueResponse,
@@ -152,7 +161,8 @@ class ZulipCacheRepository(
             "realm_user" -> persistRealmUserEvent(accountId, event, cachedAt)
             "reaction" -> persistReactionEvent(accountId, event)
         }
-        if (conversation != null) {
+        // Only message events may rewrite conversation unread rows. Reactions must not.
+        if (conversation != null && event.type == "message") {
             val message = event.message
             dao.upsertConversations(
                 listOf(
