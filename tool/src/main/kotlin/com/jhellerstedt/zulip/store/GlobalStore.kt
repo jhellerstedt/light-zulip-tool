@@ -358,25 +358,13 @@ class GlobalStore(
     }
 
     /**
-     * Re-register a throwaway store for every account so Room picks up a fresh unread
-     * snapshot. Used by the closed-tool periodic job; does not touch the live poller.
+     * Closed-tool periodic job: refresh every account into Room, and into the live store
+     * when this process still has one open. Always bumps [accountRefreshTrigger] so the
+     * realm list can show asterisks from the new snapshot without a manual refresh.
      */
     suspend fun refreshCachedUnreadsForAllAccounts() {
-        val accounts = withContext(Dispatchers.IO) { accountRepository.getAllAccounts() }
-        accounts.forEach { account ->
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val apiKey = accountRepository.getApiKey(account.id) ?: return@withContext
-                    val client = ZulipClient(account.realmUrl, account.email, apiKey)
-                    try {
-                        val tempStore = ZulipStore(account, client)
-                        coordinator.register(tempStore).getOrThrow()
-                    } finally {
-                        client.close()
-                    }
-                }
-            }
-        }
+        refreshAccountsUnreads(excludeActiveAccount = false)
+        _accountRefreshTrigger.value += 1
     }
 
     suspend fun switchAccount(accountId: Long): Result<ZulipStore> = switchMutex.withLock {

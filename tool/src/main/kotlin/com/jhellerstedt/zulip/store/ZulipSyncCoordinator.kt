@@ -34,7 +34,11 @@ class ZulipSyncCoordinator(
         store.setConnectionState(ConnectionState.REFRESHING)
         return try {
             val response = registerWithCompatibilityRetry(store)
-            cache.replaceRegisterSnapshot(store.account.id, response, response.toInboxConversations())
+            cache.replaceRegisterSnapshot(
+                store.account.id,
+                response,
+                response.toInboxConversations(ownUserId = store.account.userId),
+            )
             store.applyRegisterResponse(response)
             try {
                 store.recordStreamActivity(gateway.recentMessages(store.client).messages)
@@ -137,7 +141,7 @@ class ZulipSyncCoordinator(
         }
     }
 
-    private fun RegisterQueueResponse.toInboxConversations(): List<InboxConversation> {
+    private fun RegisterQueueResponse.toInboxConversations(ownUserId: Int): List<InboxConversation> {
         val streamNames = subscriptions.associate { it.streamId to it.name }
         val userNames = realmUsers.associate { it.userId to it.fullName }
         val conversations = mutableListOf<InboxConversation>()
@@ -159,6 +163,21 @@ class ZulipSyncCoordinator(
                 narrow = narrow,
                 title = narrow.displayTitle(streamNames, userNames),
                 unreadCount = pm.unreadIds.size,
+            )
+        }
+        unreadMsgs?.huddles?.forEach { huddle ->
+            if (huddle.unreadIds.isEmpty()) return@forEach
+            val ids = huddle.userIdsString.split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .filter { it != ownUserId }
+                .distinct()
+                .sorted()
+            if (ids.isEmpty()) return@forEach
+            val narrow = Narrow.Dm(ids)
+            conversations += InboxConversation(
+                narrow = narrow,
+                title = narrow.displayTitle(streamNames, userNames),
+                unreadCount = huddle.unreadIds.size,
             )
         }
         return conversations

@@ -63,13 +63,14 @@ class ChooseAccountViewModel(
                 return@launch
             }
             _uiState.update { it.copy(accounts = accounts, isLoading = false) }
-            
-            // First publish with cached data to show the UI immediately
+
+            // Show whatever Room already has (including a prior periodic snapshot).
             publishRealmUnread()
-            
+
             if (!autoRestoreActiveAccount) {
-                // Don't auto-navigate - let user choose realm
-                // User can manually refresh with the REFRESH button
+                // Cold start / realm picker: also kick a live refresh so asterisks catch
+                // up if the periodic job has not run yet.
+                globalStore.launchRefreshAllAccountsInBackground()
                 return@launch
             }
             withContext(Dispatchers.IO) { globalStore.initialize() }
@@ -139,7 +140,9 @@ class ChooseAccountViewModel(
             val accounts = _uiState.value.accounts
             if (accounts.isEmpty()) return
             val activeId = globalStore.activeAccount.value?.id
-            val cachedUnreadAccountIds = globalStore.cachedUnreadAccountIds(excludingAccountId = activeId)
+            // Include the open realm's Room snapshot so a periodic background refresh
+            // (which writes cache first) can mark the row before live re-register finishes.
+            val cachedUnreadAccountIds = globalStore.cachedUnreadAccountIds(excludingAccountId = null)
             val activeUnreadCounts = globalStore.activeStore.value?.unreadCounts?.value.orEmpty()
             val unreadAccountIds = accounts.mapNotNull { account ->
                 account.id.takeIf {

@@ -191,6 +191,51 @@ class GlobalStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun refreshCachedUnreadsUpdatesRoomAndNotifiesRealmList() = runTest {
+        val dao = FakeGlobalCacheDao()
+        val gateway = FakeGlobalGateway()
+        gateway.nextRegisterResponse = RegisterQueueResponse(
+            result = "success",
+            queueId = "queue-periodic",
+            subscriptions = listOf(ZulipStream(name = "general", streamId = 59)),
+            unreadMsgs = UnreadMsgs(
+                count = 1,
+                streams = listOf(
+                    UnreadStream(streamId = 59, topic = "chat", unreadMessageIds = listOf(202)),
+                ),
+            ),
+        )
+        val globalStore = GlobalStore(
+            accountRepository = FakeAccountStore(
+                listOf(
+                    fixtureAccount(id = 1L, email = "a@example.com"),
+                    fixtureAccount(id = 2L, email = "b@example.com"),
+                ),
+            ),
+            cacheRepository = ZulipCacheRepository(dao, nowMillis = { now }),
+            gateway = gateway,
+            scope = backgroundScope,
+        )
+
+        val before = globalStore.accountRefreshTrigger.value
+        globalStore.refreshCachedUnreadsForAllAccounts()
+        runCurrent()
+
+        assertEquals(before + 1, globalStore.accountRefreshTrigger.value)
+        assertTrue(globalStore.cachedUnreadAccountIds().contains(1L))
+        assertTrue(globalStore.cachedUnreadAccountIds().contains(2L))
+        assertTrue(
+            realmHasUnread(
+                accountId = 1L,
+                activeAccountId = null,
+                activeUnreadCounts = emptyMap(),
+                cachedUnreadAccountIds = globalStore.cachedUnreadAccountIds(),
+            ),
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun resumeDoesNotRestartAnActivePoller() = runTest {
         val gateway = FakeGlobalGateway()
         gateway.nextRegisterResponse = RegisterQueueResponse(result = "success", queueId = "queue-b")

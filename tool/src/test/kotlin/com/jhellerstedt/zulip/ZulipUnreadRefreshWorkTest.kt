@@ -31,6 +31,20 @@ class ZulipUnreadRefreshWorkTest {
     }
 
     @Test
+    fun refreshOrderKeepsRealmSnapshotBeforeToolMark() {
+        // Realm rows read Room / live via accountRefreshTrigger after refresh();
+        // the tool-list mark must not run first or it can post while realms stay blank.
+        val calls = mutableListOf<String>()
+        runTest {
+            runUnreadRefreshJob(
+                refresh = { calls += "refresh" },
+                syncAsterisk = { calls += "asterisk" },
+            )
+        }
+        assertEquals("refresh", calls.first())
+    }
+
+    @Test
     fun handlerRetriesWhenRefreshFails() = runTest {
         val result = runUnreadRefreshJob(
             refresh = { error("network down") },
