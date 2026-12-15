@@ -11,11 +11,13 @@ import com.jhellerstedt.zulip.data.StoredZulipAccount
 import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.ZulipStore
 import com.jhellerstedt.zulip.store.cacheKey
+import com.jhellerstedt.zulip.store.topicNameHasUnread
 import com.jhellerstedt.zulip.store.unreadStreamIds
 import com.jhellerstedt.zulip.store.unreadTopicNames
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class UnreadSnapshotTest {
@@ -69,6 +71,66 @@ class UnreadSnapshotTest {
         store.applyRegisterResponse(response)
 
         assertEquals(setOf(""), store.unreadCounts.value.unreadTopicNames(59))
+        store.clearUnreadLocally(Narrow.Topic(59, ""))
+        assertEquals(emptyMap(), store.unreadCounts.value)
+        store.client.close()
+    }
+
+    @Test
+    fun generalChatFallbackUnreadRemapsAndClearsWithEmptyTopic() {
+        val response = json.decodeFromString<RegisterQueueResponse>(
+            """
+            {
+              "result": "success",
+              "queue_id": "queue-1",
+              "last_event_id": 10,
+              "subscriptions": [
+                {
+                  "stream_id": 59,
+                  "name": "general",
+                  "description": ""
+                }
+              ],
+              "messages": [],
+              "realm_users": [],
+              "unread_msgs": {
+                "count": 1,
+                "streams": [
+                  {
+                    "stream_id": 59,
+                    "topic": "general chat",
+                    "unread_message_ids": [101]
+                  }
+                ],
+                "pms": [],
+                "huddles": []
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val store = ZulipStore(
+            account = StoredZulipAccount(
+                id = 1L,
+                realmUrl = "https://example.com",
+                realmName = "Example",
+                email = "user@example.com",
+                userId = 1,
+                zulipFeatureLevel = 0,
+            ),
+            client = ZulipClient("https://example.com", "user@example.com", "api-key"),
+        )
+
+        store.applyRegisterResponse(response)
+
+        assertEquals(setOf(""), store.unreadCounts.value.unreadTopicNames(59))
+        assertEquals(1, store.unreadCounts.value[Narrow.Topic(59, "").cacheKey()])
+        // cacheKey() normalizes "general chat" onto the empty-topic key; the raw legacy
+        // string must not remain as a separate unread bucket after publish.
+        assertNull(store.unreadCounts.value["stream:59:general chat"])
+        assertTrue(topicNameHasUnread("", store.unreadCounts.value.unreadTopicNames(59)))
+        assertTrue(topicNameHasUnread("general chat", store.unreadCounts.value.unreadTopicNames(59)))
+
         store.clearUnreadLocally(Narrow.Topic(59, ""))
         assertEquals(emptyMap(), store.unreadCounts.value)
         store.client.close()

@@ -70,6 +70,15 @@ fun buildRegisterQueueFormParams(zulipFeatureLevel: Int): Map<String, String> {
         "client_gravatar" to "true",
         "include_subscribers" to "false",
         "pushable" to "false",
+        // Without empty_topic_name, unread_msgs / message subjects rename "" to
+        // "general chat", which desyncs from topics fetched with allow_empty_topic_name.
+        "client_capabilities" to json.encodeToString(
+            mapOf(
+                "notification_settings_null" to true,
+                "bulk_message_deletion" to true,
+                "empty_topic_name" to true,
+            ),
+        ),
     )
     if (zulipFeatureLevel >= IDLE_QUEUE_TIMEOUT_FEATURE_LEVEL) {
         params["idle_queue_timeout"] = "mobile"
@@ -139,6 +148,8 @@ suspend fun getMessages(
             "num_before" to numBefore.toString(),
             "num_after" to "0",
             "narrow" to narrow.toJson(),
+            // Keep empty-topic subjects as "" so they match Narrow.Topic(streamId, "").
+            "allow_empty_topic_name" to "true",
         ),
     )
     return json.decodeFromString(body)

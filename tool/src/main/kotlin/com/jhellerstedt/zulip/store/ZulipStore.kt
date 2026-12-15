@@ -498,21 +498,35 @@ class ZulipStore(
     }
 
     private fun markMessageReadLocally(messageId: Int) {
+        val keysTouched = linkedSetOf<String>()
         messagesByNarrow.forEach { (key, messages) ->
             val index = messages.indexOfFirst { it.id == messageId }
             if (index >= 0) {
                 val message = messages[index]
                 if (!message.flags.contains("read")) {
                     messages[index] = message.copy(flags = message.flags + "read")
-                    unreadIdsByNarrow[key]?.remove(messageId)
-                    val remaining = maxOf(0, (unreadByNarrow[key] ?: 0) - 1)
-                    if (remaining == 0) {
-                        unreadByNarrow.remove(key)
-                        unreadIdsByNarrow.remove(key)
-                    } else {
-                        unreadByNarrow[key] = remaining
-                    }
+                    keysTouched += key
                 }
+            }
+        }
+        // Unread IDs may live under a fallback "general chat" key while the message body
+        // was loaded under the empty-topic key — clear the ID from every unread bucket.
+        unreadIdsByNarrow.forEach { (key, ids) ->
+            if (messageId in ids) keysTouched += key
+        }
+        keysTouched.forEach { key ->
+            unreadIdsByNarrow[key]?.remove(messageId)
+            val ids = unreadIdsByNarrow[key]
+            val remaining = when {
+                ids != null && ids.isEmpty() -> 0
+                unreadByNarrow.containsKey(key) -> maxOf(0, (unreadByNarrow[key] ?: 0) - 1)
+                else -> 0
+            }
+            if (remaining == 0) {
+                unreadByNarrow.remove(key)
+                unreadIdsByNarrow.remove(key)
+            } else {
+                unreadByNarrow[key] = remaining
             }
         }
     }
@@ -522,9 +536,9 @@ class ZulipStore(
         unreadIdsByNarrow.clear()
         unreadLatestByStream.clear()
         unreadMsgs?.streams?.forEach { unreadStream ->
-            // Zulip always keys stream unreads by topic; a blank/whitespace topic is
-            // general chat, not a whole-stream Channel narrow.
-            val topic = if (unreadStream.topic.isBlank()) "" else unreadStream.topic
+            // Zulip always keys stream unreads by topic; blank / "general chat" / "(no topic)"
+            // is general chat, not a whole-stream Channel narrow.
+            val topic = normalizeTopicName(unreadStream.topic)
             val narrow = Narrow.Topic(unreadStream.streamId, topic)
             val key = narrow.cacheKey()
             rememberUnread(key, unreadStream.unreadIds)
@@ -556,6 +570,7 @@ class ZulipStore(
 
     private fun publishUnread() {
         remapLegacyChannelUnreads()
+        remapLegacyGeneralChatFallbackUnreads()
         _unreadCounts.value = unreadByNarrow.filterValues { it > 0 }
     }
 
@@ -569,13 +584,39 @@ class ZulipStore(
             key to channel.streamId
         }
         legacy.forEach { (key, streamId) ->
-            val count = unreadByNarrow.remove(key) ?: return@forEach
-            val ids = unreadIdsByNarrow.remove(key).orEmpty()
-            val topicKey = Narrow.Topic(streamId, "").cacheKey()
-            unreadByNarrow[topicKey] = (unreadByNarrow[topicKey] ?: 0) + count
+            mergeUnreadOntoGeneralChat(key, streamId)
+        }
+    }
+
+    /**
+     * Servers that omit `empty_topic_name` rewrite unread topic `""` to `"general chat"`.
+     * Fold those onto the empty-topic key so the italic general-chat row and mark-read agree.
+     */
+    private fun remapLegacyGeneralChatFallbackUnreads() {
+        val legacy = unreadByNarrow.keys.mapNotNull { key ->
+            val topic = narrowFromCacheKey(key) as? Narrow.Topic ?: return@mapNotNull null
+            if (!isGeneralChatTopicName(topic.topic) || topic.topic.isEmpty()) return@mapNotNull null
+            key to topic.streamId
+        }
+        legacy.forEach { (key, streamId) ->
+            mergeUnreadOntoGeneralChat(key, streamId)
+        }
+    }
+
+    private fun mergeUnreadOntoGeneralChat(fromKey: String, streamId: Int) {
+        val count = unreadByNarrow.remove(fromKey) ?: return
+        val ids = unreadIdsByNarrow.remove(fromKey).orEmpty()
+        val topicKey = Narrow.Topic(streamId, "").cacheKey()
+        if (fromKey == topicKey) {
+            unreadByNarrow[topicKey] = count
             if (ids.isNotEmpty()) {
-                unreadIdsByNarrow.getOrPut(topicKey) { mutableSetOf() }.addAll(ids)
+                unreadIdsByNarrow[topicKey] = ids.toMutableSet()
             }
+            return
+        }
+        unreadByNarrow[topicKey] = (unreadByNarrow[topicKey] ?: 0) + count
+        if (ids.isNotEmpty()) {
+            unreadIdsByNarrow.getOrPut(topicKey) { mutableSetOf() }.addAll(ids)
         }
     }
 
@@ -665,7 +706,7 @@ class ZulipStore(
         return when (message.type) {
             "stream" -> {
                 val streamId = message.streamId ?: return null
-                val topic = message.subject.ifBlank { message.topic }
+                val topic = normalizeTopicName(message.subject.ifBlank { message.topic })
                 Narrow.Topic(streamId, topic)
             }
             "private" -> Narrow.Dm(dmOtherUserIds(message))

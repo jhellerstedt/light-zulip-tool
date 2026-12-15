@@ -11,6 +11,7 @@ import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.cacheKey
 import com.jhellerstedt.zulip.store.messageWithEventFlags
 import com.jhellerstedt.zulip.store.narrowFromCacheKey
+import com.jhellerstedt.zulip.store.normalizeTopicName
 import com.jhellerstedt.zulip.util.withReactionEvent
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -267,7 +268,7 @@ class ZulipCacheRepository(
     private fun ZulipMessage.belongsTo(narrow: Narrow): Boolean = when (narrow) {
         is Narrow.Channel -> type == "stream" && streamId == narrow.streamId
         is Narrow.Topic -> type == "stream" && streamId == narrow.streamId &&
-            (subject.ifBlank { topic } == narrow.topic)
+            normalizeTopicName(subject.ifBlank { topic }) == normalizeTopicName(narrow.topic)
         is Narrow.Dm -> false
     }
 
