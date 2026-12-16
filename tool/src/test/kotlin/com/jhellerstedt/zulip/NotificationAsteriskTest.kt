@@ -10,6 +10,50 @@ import kotlin.test.assertTrue
 
 class NotificationAsteriskTest {
     @Test
+    fun openRealmLiveEmptyIgnoresThatRealmsStaleCache() {
+        assertFalse(
+            toolListHasUnread(
+                hasActiveStore = true,
+                liveUnread = false,
+                activeAccountId = 1L,
+                cachedUnreadAccountIds = setOf(1L),
+            ),
+        )
+    }
+
+    @Test
+    fun otherRealmCacheStillKeepsTheToolMark() {
+        assertTrue(
+            toolListHasUnread(
+                hasActiveStore = true,
+                liveUnread = false,
+                activeAccountId = 1L,
+                cachedUnreadAccountIds = setOf(2L),
+            ),
+        )
+    }
+
+    @Test
+    fun closedToolUsesEveryCachedRealm() {
+        assertTrue(
+            toolListHasUnread(
+                hasActiveStore = false,
+                liveUnread = false,
+                activeAccountId = null,
+                cachedUnreadAccountIds = setOf(1L),
+            ),
+        )
+        assertFalse(
+            toolListHasUnread(
+                hasActiveStore = false,
+                liveUnread = false,
+                activeAccountId = null,
+                cachedUnreadAccountIds = emptySet(),
+            ),
+        )
+    }
+
+    @Test
     fun asteriskPostsOnlyWhenEnabledUnreadAndAllowed() {
         assertEquals(
             NotificationAsteriskAction.Post,

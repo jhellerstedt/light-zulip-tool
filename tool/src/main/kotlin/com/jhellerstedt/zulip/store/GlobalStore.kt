@@ -96,6 +96,7 @@ class GlobalStore(
     private val deliverOutbox: (suspend (Long) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val onToolUnreadMayHaveChanged: () -> Unit = {},
 ) {
     private val poller = EventPoller(scope, gateway, coordinator)
     private val switchMutex = Mutex()
@@ -205,6 +206,10 @@ class GlobalStore(
                 cacheRepository.clearAllConversationUnreads(store.account.id)
             }
         }
+        // Live unreadCounts may already have emitted while Room was still dirty.
+        // Republish realm rows and poke the tool-menu watcher after Room is clear.
+        _accountRefreshTrigger.value += 1
+        onToolUnreadMayHaveChanged()
     }
 
     suspend fun enqueueMessage(
@@ -240,6 +245,9 @@ class GlobalStore(
         }
         eventSyncPaused = true
         poller.stop()
+        // Leaving a screen (including leaving the tool) re-checks the menu asterisk
+        // after the last read, so a cleared unread cannot stay posted on the tool list.
+        onToolUnreadMayHaveChanged()
     }
 
     fun resumeEventSync() {

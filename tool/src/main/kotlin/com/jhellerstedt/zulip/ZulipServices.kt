@@ -183,11 +183,8 @@ object ZulipServices {
             ) { enabled, counts, _ ->
                 enabled to counts.values.any { it > 0 }
             }.collect { (enabled, activeUnread) ->
-                // Prefer live counts for the open realm, but also honor Room — the periodic
-                // job may refresh cache while the live store is paused. markNarrowRead clears
-                // Room when live goes empty so a stale snapshot cannot stick the mark.
-                val anyUnread = activeUnread || withContext(Dispatchers.IO) {
-                    anyCachedRealmHasUnread(context)
+                val anyUnread = withContext(Dispatchers.IO) {
+                    toolMenuHasUnread(context, activeUnread)
                 }
                 applyNotificationAsterisk(context, enabled, anyUnread)
             }
@@ -224,10 +221,8 @@ object ZulipServices {
         val liveUnread = active?.unreadCounts?.value?.let { counts ->
             counts.values.any { it > 0 }
         } ?: false
-        // Room is the source of truth for closed-tool / periodic snapshots, including the
-        // open realm — the live store may be paused and behind after a background refresh.
-        val cachedUnread = anyCachedRealmHasUnread(context)
-        applyNotificationAsterisk(context, enabled, liveUnread || cachedUnread)
+        val anyUnread = toolMenuHasUnread(context, liveUnread)
+        applyNotificationAsterisk(context, enabled, anyUnread)
         pokeNotificationAsterisk()
     }
 
@@ -258,10 +253,22 @@ object ZulipServices {
         }
     }
 
-    private suspend fun anyCachedRealmHasUnread(context: SealedLightContext): Boolean =
-        accountRepository(context).getAllAccounts().any { account ->
-            cacheRepository(context).hasUnread(account.id)
-        }
+    /**
+     * Open realm: live counts only (Room for that realm is cleared after live, so it must
+     * not keep the menu mark). Other realms: Room. No live store: every realm's Room.
+     */
+    private suspend fun toolMenuHasUnread(context: SealedLightContext, liveUnread: Boolean): Boolean {
+        val store = globalStore(context)
+        val cachedIds = accountRepository(context).getAllAccounts().mapNotNull { account ->
+            account.id.takeIf { cacheRepository(context).hasUnread(account.id) }
+        }.toSet()
+        return toolListHasUnread(
+            hasActiveStore = store.activeStore.value != null,
+            liveUnread = liveUnread,
+            activeAccountId = store.activeAccount.value?.id,
+            cachedUnreadAccountIds = cachedIds,
+        )
+    }
 
     private suspend fun notificationPermissionGranted(): Boolean =
         notificationPermission() == NotificationPermission.Granted
@@ -301,6 +308,7 @@ object ZulipServices {
                 deliverOutbox = { accountId ->
                     outboxProcessor(context).process(accountId)
                 },
+                onToolUnreadMayHaveChanged = { pokeNotificationAsterisk() },
             ).also {
                 globalStore = it
                 ensurePeriodicUnreadCheck(context)

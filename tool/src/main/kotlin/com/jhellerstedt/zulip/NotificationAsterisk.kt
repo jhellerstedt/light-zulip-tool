@@ -47,3 +47,20 @@ fun notificationAsteriskCommand(
             }
         NotificationAsteriskAction.Clear -> NotificationAsteriskCommand.Cancel
     }
+
+/**
+ * Tool-menu asterisk while a realm is open follows **live** unreads for that realm.
+ * Room is only consulted for other realms, and for every realm when no live store
+ * exists (tool closed / periodic job). Counting the open realm's Room snapshot
+ * keeps the menu mark up after the last read, because live clears before Room does.
+ */
+fun toolListHasUnread(
+    hasActiveStore: Boolean,
+    liveUnread: Boolean,
+    activeAccountId: Long?,
+    cachedUnreadAccountIds: Set<Long>,
+): Boolean {
+    if (!hasActiveStore) return cachedUnreadAccountIds.isNotEmpty()
+    if (liveUnread) return true
+    return cachedUnreadAccountIds.any { it != activeAccountId }
+}
