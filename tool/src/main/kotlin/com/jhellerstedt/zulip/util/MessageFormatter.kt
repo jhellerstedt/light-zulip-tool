@@ -31,6 +31,9 @@ sealed interface MessagePart {
     data class FileLink(val name: String, val url: String) : MessagePart
 }
 
+fun messageImageUrls(content: String): List<String> =
+    messageParts(content).mapNotNull { part -> (part as? MessagePart.Photo)?.url }.distinct()
+
 fun messageParts(content: String): List<MessagePart> {
     val hasHtmlMedia = content.contains("<img", ignoreCase = true) || content.contains("<a ", ignoreCase = true)
     return if (hasHtmlMedia) htmlMessageParts(content) else markdownMessageParts(content)

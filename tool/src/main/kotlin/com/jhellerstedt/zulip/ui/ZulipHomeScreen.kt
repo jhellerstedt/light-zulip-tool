@@ -85,6 +85,11 @@ class ZulipHomeScreen(sealedActivity: SealedLightActivity) :
                 Column(modifier = Modifier.fillMaxSize()) {
                     LightTopBar(
                         center = LightTopBarCenter.Text(state.realmTitle),
+                        rightButton = LightBarButton.LightIcon(
+                            icon = LightIcons.SETTINGS,
+                            onClick = { navigateTo(screenFactory = { WheelSettingsScreen(it) }) },
+                            contentDescription = "Settings",
+                        ),
                         modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
                     )
 

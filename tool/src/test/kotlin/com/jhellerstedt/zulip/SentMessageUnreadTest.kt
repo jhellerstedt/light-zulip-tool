@@ -133,6 +133,52 @@ class SentMessageUnreadTest {
         }
     }
 
+    @Test
+    fun instantBotReplyDoesNotMutateTheListAlreadyOnScreen() {
+        val store = store(ownUserId = 7)
+        val seen = mutableListOf<String>()
+        store.onMessageImages = { seen += it }
+        try {
+            store.applyRegisterResponse(
+                RegisterQueueResponse(
+                    result = "success",
+                    queueId = "q",
+                    subscriptions = listOf(ZulipStream("general", 4)),
+                ),
+            )
+            val topic = Narrow.Topic(4, "bots")
+            store.handleEvent(streamMessage(id = 1, messageId = 80, senderId = 7, content = "@**Helper Bot** ping"))
+            val onScreen = store.getMessagesFor(topic)
+            store.handleEvent(
+                streamMessage(
+                    id = 2,
+                    messageId = 81,
+                    senderId = 9,
+                    content = """<p>reply</p><div class="message_inline_image"><a href="/user_uploads/2/ab/shot.jpg"><img src="/user_uploads/2/ab/shot.jpg"></a></div>""",
+                ),
+            )
+            assertEquals(listOf(80), onScreen.map { it.id })
+            assertEquals(listOf(80, 81), store.getMessagesFor(topic).map { it.id })
+            assertEquals(listOf("/user_uploads/2/ab/shot.jpg"), seen)
+        } finally {
+            store.client.close()
+        }
+    }
+
+    private fun streamMessage(id: Int, messageId: Int, senderId: Int, content: String) = ZulipEvent(
+        type = "message",
+        id = id,
+        message = ZulipMessage(
+            id = messageId,
+            type = "stream",
+            content = content,
+            streamId = 4,
+            topic = "bots",
+            senderId = senderId,
+            flags = if (senderId == 7) listOf("read") else emptyList(),
+        ),
+    )
+
     private fun store(ownUserId: Int) = ZulipStore(
         account = StoredZulipAccount(
             id = 1L,

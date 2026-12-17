@@ -19,6 +19,7 @@ import com.jhellerstedt.zulip.data.StoredZulipAccount
 import com.jhellerstedt.zulip.ui.UploadedAttachmentLink
 import com.jhellerstedt.zulip.ui.buildComposeMessageBody
 import com.jhellerstedt.zulip.util.ReactionEmoji
+import com.jhellerstedt.zulip.util.messageImageUrls
 import com.jhellerstedt.zulip.util.presentMessageContent
 import com.jhellerstedt.zulip.util.replacingOwnReaction
 import com.jhellerstedt.zulip.util.withReactionEvent
@@ -59,7 +60,11 @@ class ZulipStore(
 
     private val streams = mutableMapOf<Int, ZulipStream>()
     private val users = mutableMapOf<Int, ZulipUser>()
+    private val messagesLock = Any()
     private val messagesByNarrow = mutableMapOf<String, MutableList<ZulipMessage>>()
+
+    /** Relative image URLs on a message that just arrived. The UI caches those bytes. */
+    var onMessageImages: (List<String>) -> Unit = {}
     private val unreadByNarrow = mutableMapOf<String, Int>()
     private val unreadIdsByNarrow = mutableMapOf<String, MutableSet<Int>>()
     private val unreadLatestByStream = mutableMapOf<Int, Int>()
@@ -100,9 +105,11 @@ class ZulipStore(
         snapshot.streams.forEach { stream -> streams[stream.streamId] = stream }
         users.clear()
         snapshot.users.forEach { user -> users[user.userId] = user }
-        messagesByNarrow.clear()
-        snapshot.messagesByNarrow.forEach { (narrow, cachedMessages) ->
-            messagesByNarrow[narrow.cacheKey()] = cachedMessages.sortedBy { it.id }.toMutableList()
+        synchronized(messagesLock) {
+            messagesByNarrow.clear()
+            snapshot.messagesByNarrow.forEach { (narrow, cachedMessages) ->
+                messagesByNarrow[narrow.cacheKey()] = cachedMessages.sortedBy { it.id }.toMutableList()
+            }
         }
         unreadByNarrow.clear()
         unreadIdsByNarrow.clear()
@@ -137,7 +144,10 @@ class ZulipStore(
     }
 
     fun applyMessages(narrow: Narrow, messages: List<ZulipMessage>) {
-        messagesByNarrow[narrow.cacheKey()] = messages.sortedBy { it.id }.toMutableList()
+        synchronized(messagesLock) {
+            messagesByNarrow[narrow.cacheKey()] = messages.sortedBy { it.id }.toMutableList()
+        }
+        _messagesRevision.value += 1
         publishStreams()
     }
 
@@ -266,7 +276,10 @@ class ZulipStore(
         val key = narrow.cacheKey()
         val response = getMessages(client, narrow)
         val sorted = response.messages.sortedBy { it.id }
-        messagesByNarrow[key] = sorted.toMutableList()
+        synchronized(messagesLock) {
+            messagesByNarrow[key] = sorted.toMutableList()
+        }
+        _messagesRevision.value += 1
         publishStreams()
         sorted
     }
@@ -308,7 +321,7 @@ class ZulipStore(
         val keys = narrow.unreadPersistenceKeys()
         val unreadIds = keys.flatMap { key ->
             unreadIdsByNarrow[key].orEmpty() +
-                messagesByNarrow[key].orEmpty()
+                synchronized(messagesLock) { messagesByNarrow[key].orEmpty().toList() }
                     .filter { !it.flags.contains("read") }
                     .map { it.id }
         }.distinct()
@@ -323,10 +336,12 @@ class ZulipStore(
     /** Drops the asterisk for this narrow once its messages are on screen. */
     internal fun clearUnreadLocally(narrow: Narrow) {
         narrow.unreadPersistenceKeys().forEach { key ->
-            messagesByNarrow[key]?.let { messages ->
-                messages.forEachIndexed { index, message ->
-                    if (!message.flags.contains("read")) {
-                        messages[index] = message.copy(flags = message.flags + "read")
+            synchronized(messagesLock) {
+                messagesByNarrow[key]?.let { messages ->
+                    messages.forEachIndexed { index, message ->
+                        if (!message.flags.contains("read")) {
+                            messages[index] = message.copy(flags = message.flags + "read")
+                        }
                     }
                 }
             }
@@ -337,13 +352,15 @@ class ZulipStore(
         rebuildInbox()
     }
 
-    fun getMessagesFor(narrow: Narrow): List<ZulipMessage> =
-        messagesByNarrow[narrow.cacheKey()].orEmpty()
+    fun getMessagesFor(narrow: Narrow): List<ZulipMessage> = synchronized(messagesLock) {
+        messagesByNarrow[narrow.cacheKey()]?.toList().orEmpty()
+    }
 
-    fun reactionsFor(messageId: Int): List<ZulipReaction> =
+    fun reactionsFor(messageId: Int): List<ZulipReaction> = synchronized(messagesLock) {
         messagesByNarrow.values.firstNotNullOfOrNull { messages ->
             messages.firstOrNull { it.id == messageId }?.reactions
         }.orEmpty()
+    }
 
     fun replaceOwnReaction(messageId: Int, emoji: ReactionEmoji) {
         val userId = account.userId
@@ -436,13 +453,15 @@ class ZulipStore(
     private fun addMessage(message: ZulipMessage) {
         val narrow = narrowForMessage(message) ?: return
         val key = narrow.cacheKey()
-        val list = messagesByNarrow.getOrPut(key) { mutableListOf() }
-        val existingIndex = list.indexOfFirst { it.id == message.id }
-        if (existingIndex >= 0) {
-            list[existingIndex] = message
-        } else {
-            list.add(message)
-            list.sortBy { it.id }
+        synchronized(messagesLock) {
+            val list = messagesByNarrow.getOrPut(key) { mutableListOf() }
+            val existingIndex = list.indexOfFirst { it.id == message.id }
+            if (existingIndex >= 0) {
+                list[existingIndex] = message
+            } else {
+                list.add(message)
+                list.sortBy { it.id }
+            }
         }
         rememberStreamActivity(message)
         if (countsTowardUnread(message)) {
@@ -451,6 +470,11 @@ class ZulipStore(
                 unreadByNarrow[key] = (unreadByNarrow[key] ?: 0) + 1
             }
         }
+        // The screen must get its own list. Publishing the live list lets an instant
+        // bot reply mutate it while Compose is still drawing the mention that triggered it.
+        _messagesRevision.value += 1
+        val images = runCatching { messageImageUrls(message.content) }.getOrDefault(emptyList())
+        if (images.isNotEmpty()) onMessageImages(images)
     }
 
     /**
@@ -484,13 +508,15 @@ class ZulipStore(
 
     private fun updateReactions(messageId: Int, transform: (ZulipMessage) -> ZulipMessage) {
         var changed = false
-        messagesByNarrow.values.forEach { messages ->
-            val index = messages.indexOfFirst { it.id == messageId }
-            if (index >= 0) {
-                val updated = transform(messages[index])
-                if (updated != messages[index]) {
-                    messages[index] = updated
-                    changed = true
+        synchronized(messagesLock) {
+            messagesByNarrow.values.forEach { messages ->
+                val index = messages.indexOfFirst { it.id == messageId }
+                if (index >= 0) {
+                    val updated = transform(messages[index])
+                    if (updated != messages[index]) {
+                        messages[index] = updated
+                        changed = true
+                    }
                 }
             }
         }
@@ -499,13 +525,15 @@ class ZulipStore(
 
     private fun markMessageReadLocally(messageId: Int) {
         val keysTouched = linkedSetOf<String>()
-        messagesByNarrow.forEach { (key, messages) ->
-            val index = messages.indexOfFirst { it.id == messageId }
-            if (index >= 0) {
-                val message = messages[index]
-                if (!message.flags.contains("read")) {
-                    messages[index] = message.copy(flags = message.flags + "read")
-                    keysTouched += key
+        synchronized(messagesLock) {
+            messagesByNarrow.forEach { (key, messages) ->
+                val index = messages.indexOfFirst { it.id == messageId }
+                if (index >= 0) {
+                    val message = messages[index]
+                    if (!message.flags.contains("read")) {
+                        messages[index] = message.copy(flags = message.flags + "read")
+                        keysTouched += key
+                    }
                 }
             }
         }
@@ -628,7 +656,9 @@ class ZulipStore(
         unreadByNarrow.forEach { (key, count) ->
             if (count <= 0) return@forEach
             val narrow = narrowFromCacheKey(key) ?: return@forEach
-            val preview = messagesByNarrow[key]?.lastOrNull()?.let { presentMessageContent(it.content) }
+            val preview = synchronized(messagesLock) {
+                messagesByNarrow[key]?.lastOrNull()?.let { presentMessageContent(it.content) }
+            }
             conversations.add(
                 InboxConversation(
                     narrow = narrow,
@@ -667,13 +697,15 @@ class ZulipStore(
         }
         streamActivity.forEach { (streamId, messageId) -> note(streamId, messageId) }
         unreadLatestByStream.forEach { (streamId, messageId) -> note(streamId, messageId) }
-        messagesByNarrow.forEach { (key, messages) ->
-            val streamId = when (val narrow = narrowFromCacheKey(key)) {
-                is Narrow.Topic -> narrow.streamId
-                is Narrow.Channel -> narrow.streamId
-                else -> return@forEach
+        synchronized(messagesLock) {
+            messagesByNarrow.forEach { (key, messages) ->
+                val streamId = when (val narrow = narrowFromCacheKey(key)) {
+                    is Narrow.Topic -> narrow.streamId
+                    is Narrow.Channel -> narrow.streamId
+                    else -> return@forEach
+                }
+                messages.maxOfOrNull { it.id }?.let { note(streamId, it) }
             }
-            messages.maxOfOrNull { it.id }?.let { note(streamId, it) }
         }
         _streamsList.value = streams.values.sortedWith(
             compareByDescending<ZulipStream> { latestByStream[it.streamId] ?: 0 }

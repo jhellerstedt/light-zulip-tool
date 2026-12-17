@@ -97,6 +97,7 @@ class GlobalStore(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val onToolUnreadMayHaveChanged: () -> Unit = {},
+    private val prefetchImages: (ZulipClient, List<String>) -> Unit = { _, _ -> },
 ) {
     private val poller = EventPoller(scope, gateway, coordinator)
     private val switchMutex = Mutex()
@@ -481,6 +482,7 @@ class GlobalStore(
             clients[accountId] = client
             ZulipStore(account, client)
         }
+        store.onMessageImages = { urls -> prefetchImages(store.client, urls) }
         store.updateAccountMetadata(account)
         scheduleOutboxWorkerIfPending(accountId)
 

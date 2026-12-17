@@ -79,7 +79,7 @@ class MessageListViewModel internal constructor(
         }
         viewModelScope.launch {
             messagesRevision.collect {
-                val latest = storeSnapshot()?.getMessagesFor(narrow) ?: return@collect
+                val latest = storeSnapshot()?.getMessagesFor(narrow)?.toList() ?: return@collect
                 if (latest.isEmpty() && _uiState.value.messages.isEmpty()) return@collect
                 publishMessages(latest)
             }
@@ -185,7 +185,7 @@ class MessageListViewModel internal constructor(
         }
         _uiState.update {
             it.copy(
-                messages = messages,
+                messages = messages.toList(),
                 authorNamesByMessageId = messages.associate { message ->
                     message.id to messageAuthorName(message, allUserNames)
                 },

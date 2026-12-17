@@ -6,10 +6,13 @@ import com.jhellerstedt.zulip.api.ZulipClient
 import com.jhellerstedt.zulip.api.ZulipGateway
 import com.jhellerstedt.zulip.data.AccountRepository
 import com.jhellerstedt.zulip.data.FileOutboxFileStore
+import com.jhellerstedt.zulip.data.MessageImageCache
 import com.jhellerstedt.zulip.data.ZulipCacheRepository
 import com.jhellerstedt.zulip.data.ZulipDatabase
 import com.jhellerstedt.zulip.data.ZulipOutboxRepository
 import com.jhellerstedt.zulip.data.ZulipPreferences
+import com.jhellerstedt.zulip.ui.ScrollWheelController
+import com.jhellerstedt.zulip.util.resolveRealmContentUrl
 import com.jhellerstedt.zulip.store.GlobalStore
 import com.jhellerstedt.zulip.store.LightOutboxScheduler
 import com.jhellerstedt.zulip.store.OutboxScheduler
@@ -24,6 +27,7 @@ import com.thelightphone.sdk.shared.asKotlinResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -62,6 +66,11 @@ object ZulipServices {
 
     @Volatile
     private var preferences: ZulipPreferences? = null
+
+    @Volatile
+    private var messageImageCache: MessageImageCache? = null
+
+    private val servicesScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val asteriskPoke = MutableStateFlow(0)
     private var asteriskScope: CoroutineScope? = null
@@ -163,7 +172,22 @@ object ZulipServices {
 
     fun preferences(context: SealedLightContext): ZulipPreferences {
         return preferences ?: synchronized(this) {
-            preferences ?: ZulipPreferences(context.dataStore).also { preferences = it }
+            preferences ?: ZulipPreferences(context.dataStore).also { created ->
+                preferences = created
+                servicesScope.launch {
+                    created.scrollWheelMode.collect { mode ->
+                        ScrollWheelController.mode = mode
+                    }
+                }
+            }
+        }
+    }
+
+    fun messageImageCache(context: SealedLightContext): MessageImageCache {
+        return messageImageCache ?: synchronized(this) {
+            messageImageCache ?: MessageImageCache(
+                File(context.filesDir, "message-images"),
+            ).also { messageImageCache = it }
         }
     }
 
@@ -309,6 +333,17 @@ object ZulipServices {
                     outboxProcessor(context).process(accountId)
                 },
                 onToolUnreadMayHaveChanged = { pokeNotificationAsterisk() },
+                prefetchImages = { client, urls ->
+                    val cache = messageImageCache(context)
+                    servicesScope.launch(Dispatchers.IO) {
+                        for (raw in urls) {
+                            val url = resolveRealmContentUrl(client.realmUrl, raw)
+                            if (cache.read(url) != null) continue
+                            val bytes = runCatching { client.getBytes(url) }.getOrNull() ?: continue
+                            cache.write(url, bytes)
+                        }
+                    }
+                },
             ).also {
                 globalStore = it
                 ensurePeriodicUnreadCheck(context)

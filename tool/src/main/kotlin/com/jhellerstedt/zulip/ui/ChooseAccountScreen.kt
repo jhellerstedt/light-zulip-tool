@@ -113,6 +113,11 @@ class ChooseAccountScreen : LightScreen<Unit, ChooseAccountViewModel> {
                             )
                         },
                         center = LightTopBarCenter.Text(TOOL_DISPLAY_NAME),
+                        rightButton = LightBarButton.LightIcon(
+                            icon = LightIcons.SETTINGS,
+                            onClick = { navigateTo(screenFactory = { WheelSettingsScreen(it) }) },
+                            contentDescription = "Settings",
+                        ),
                         modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
 
