@@ -156,7 +156,7 @@ fun LightLazyScrollView(
     val density = LocalDensity.current
     val itemHeightPx = with(density) { uniformItemHeightGridUnits.gridUnitsAsDp().toPx() }
 
-    val scrollMetrics by remember {
+    val scrollMetrics by remember(itemHeightPx) {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
             val itemCount = layoutInfo.totalItemsCount
@@ -200,7 +200,7 @@ fun LightLazyScrollView(
                 LightScrollBar(
                     contentScrollOffsetPx = scrollPx,
                     maxContentScrollOffsetPx = maxScrollPx,
-                    onScrollTo = ::scrollToOffsetPx,
+                    onScrollTo = { scrollToOffsetPx(it) },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
@@ -224,7 +224,7 @@ fun LightLazyScrollView(
                 LightScrollBar(
                     contentScrollOffsetPx = scrollPx,
                     maxContentScrollOffsetPx = maxScrollPx,
-                    onScrollTo = ::scrollToOffsetPx,
+                    onScrollTo = { scrollToOffsetPx(it) },
                     modifier = Modifier.fillMaxHeight(),
                 )
             }
