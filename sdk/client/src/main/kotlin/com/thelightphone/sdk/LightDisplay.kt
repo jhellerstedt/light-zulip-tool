@@ -1,8 +1,13 @@
 package com.thelightphone.sdk
 
-import android.content.pm.ActivityInfo
+import android.app.Activity
+import android.provider.Settings
+import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import java.util.WeakHashMap
 
 /**
@@ -46,21 +51,100 @@ fun SimpleLightScreen<*>.scrollNotch(up: Boolean) {
     }
 }
 
-private val savedColorMode = WeakHashMap<android.app.Activity, Int>()
+private const val PHOTO_COLOR_TAG = "PhotoColor"
+private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
+private const val DALTONIZER_MODE = "accessibility_display_daltonizer"
 
 /**
- * A full-screen photo otherwise refreshes as black and white. HDR color mode keeps
- * the picture's color while it is open, then the previous mode is put back.
+ * LightOS pins the accessibility daltonizer to simulate-monochromacy, which is a
+ * display-wide colour matrix. Photos turns that matrix off while a picture is up.
+ * Window HDR color mode does not: the matrix sits on top of the window, so an enlarged
+ * photo stays grey until this setting is cleared and put back afterwards.
+ *
+ * Writing it needs [android.Manifest.permission.WRITE_SECURE_SETTINGS]. Without that
+ * grant the calls throw and the photo stays grey.
  */
 fun SimpleLightScreen<*>.showPhotosInColor() {
-    val window = activity.window
-    if (!savedColorMode.containsKey(activity)) {
-        savedColorMode[activity] = window.colorMode
-    }
-    window.colorMode = ActivityInfo.COLOR_MODE_HDR
+    photoColorSession(activity).acquire()
 }
 
 fun SimpleLightScreen<*>.restorePhotoColor() {
-    val previous = savedColorMode.remove(activity) ?: return
-    activity.window.colorMode = previous
+    val session = photoColorSessions[activity] ?: return
+    session.release()
+    if (!session.holding) photoColorSessions.remove(activity)
+}
+
+private val photoColorSessions = WeakHashMap<Activity, PhotoColorSession>()
+
+private fun photoColorSession(activity: ComponentActivity): PhotoColorSession =
+    photoColorSessions.getOrPut(activity) { PhotoColorSession(activity) }
+
+private class PhotoColorSession(
+    private val activity: ComponentActivity,
+) : DefaultLifecycleObserver {
+    private var holders = 0
+    private var savedMode: Int? = null
+    private var paused = false
+    private var denied = false
+
+    val holding: Boolean get() = holders > 0
+
+    fun acquire() {
+        val first = holders == 0
+        if (first) activity.lifecycle.addObserver(this)
+        holders++
+        if (first && !paused) lift()
+    }
+
+    fun release() {
+        if (holders > 0) holders--
+        if (holders > 0) return
+        restore()
+        activity.lifecycle.removeObserver(this)
+    }
+
+    override fun onPause(owner: LifecycleOwner) {
+        paused = true
+        restore()
+    }
+
+    override fun onResume(owner: LifecycleOwner) {
+        paused = false
+        if (holders > 0) lift()
+    }
+
+    private fun lift() {
+        if (denied || savedMode != null) return
+        val resolver = activity.contentResolver
+        val enabled = runCatching {
+            Settings.Secure.getInt(resolver, DALTONIZER_ENABLED, 0)
+        }.getOrDefault(0)
+        if (enabled != 1) return
+        val mode = runCatching {
+            Settings.Secure.getInt(resolver, DALTONIZER_MODE, 0)
+        }.getOrDefault(0)
+        try {
+            Settings.Secure.putInt(resolver, DALTONIZER_ENABLED, 0)
+            savedMode = mode
+        } catch (e: SecurityException) {
+            denied = true
+            Log.w(
+                PHOTO_COLOR_TAG,
+                "WRITE_SECURE_SETTINGS is not granted; enlarged photos stay grey",
+                e,
+            )
+        }
+    }
+
+    private fun restore() {
+        val mode = savedMode ?: return
+        val resolver = activity.contentResolver
+        try {
+            Settings.Secure.putInt(resolver, DALTONIZER_MODE, mode)
+            Settings.Secure.putInt(resolver, DALTONIZER_ENABLED, 1)
+            savedMode = null
+        } catch (e: SecurityException) {
+            Log.w(PHOTO_COLOR_TAG, "could not restore greyscale", e)
+        }
+    }
 }

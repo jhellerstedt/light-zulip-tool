@@ -55,7 +55,7 @@ class WheelSettingsScreen(sealedActivity: SealedLightActivity) :
                 LightTopBar(
                     leftButton = LightBarButton.LightIcon(
                         icon = LightIcons.BACK,
-                        onClick = { goBack() },
+                        onClick = { leaveWheelSettings() },
                     ),
                     center = LightTopBarCenter.Text("Settings"),
                     modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
@@ -82,10 +82,13 @@ class WheelSettingsScreen(sealedActivity: SealedLightActivity) :
                     items = listOf(
                         LightBarButton.LightIcon(
                             icon = LightIcons.BACK,
-                            onClick = { goBack() },
+                            onClick = { leaveWheelSettings() },
                             contentDescription = "Back",
                         ),
-                        homeBarButton(ZulipServices.globalStore(lightContext)),
+                        LightBarButton.Text(
+                            text = "HOME",
+                            onClick = { leaveWheelSettings() },
+                        ),
                         null,
                     ),
                 )

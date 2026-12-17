@@ -3,10 +3,13 @@ package com.jhellerstedt.zulip
 import com.jhellerstedt.zulip.util.ScrollWheelMode
 import com.jhellerstedt.zulip.util.WheelTurn
 import com.jhellerstedt.zulip.util.scrollWheelMode
+import com.jhellerstedt.zulip.util.takesWheelNotch
 import com.jhellerstedt.zulip.util.wheelTurn
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ScrollWheelTest {
     @Test
@@ -26,5 +29,14 @@ class ScrollWheelTest {
         assertNull(wheelTurn(24, 115, "gpio-keys"))
         assertNull(wheelTurn(25, 114, "gpio-keys"))
         assertEquals(WheelTurn.Up, wheelTurn(400, 0, null, namedUp = 400, namedDown = 401))
+    }
+
+    @Test
+    fun threadModeTakesTheNotchOnTheWayUpAndDown() {
+        assertTrue(takesWheelNotch(ScrollWheelMode.Thread, 317, 19, "Pixart pat9126ja"))
+        assertTrue(takesWheelNotch(ScrollWheelMode.Thread, 318, 20, "Pixart pat9126ja"))
+        assertFalse(takesWheelNotch(ScrollWheelMode.Brightness, 317, 19, "Pixart pat9126ja"))
+        assertFalse(takesWheelNotch(ScrollWheelMode.Brightness, 318, 20, "Pixart pat9126ja"))
+        assertFalse(takesWheelNotch(ScrollWheelMode.Thread, 24, 115, "gpio-keys"))
     }
 }

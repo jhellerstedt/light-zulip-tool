@@ -6,6 +6,10 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- LightOS greyscale is the accessibility daltonizer. Enlarged photos turn it
+         off. signature|privileged|development: a sideload still needs
+         `adb shell pm grant <tool id> android.permission.WRITE_SECURE_SETTINGS`. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <application>
         <service
             android:name="com.thelightphone.sdk.LightPushService"

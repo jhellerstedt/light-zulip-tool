@@ -23,6 +23,22 @@ fun scrollWheelMode(stored: String?): ScrollWheelMode = when (stored) {
     else -> ScrollWheelMode.Brightness
 }
 
+/**
+ * Thread mode takes the notch on the way down and on the way up. LightOS changes
+ * brightness for a rotary key the tool does not take, including the key-up.
+ */
+fun takesWheelNotch(
+    mode: ScrollWheelMode,
+    keyCode: Int,
+    scanCode: Int,
+    deviceName: String?,
+    namedUp: Int = 0,
+    namedDown: Int = 0,
+): Boolean {
+    if (mode != ScrollWheelMode.Thread) return false
+    return wheelTurn(keyCode, scanCode, deviceName, namedUp, namedDown) != null
+}
+
 enum class WheelTurn { Up, Down }
 
 /**

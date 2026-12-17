@@ -43,6 +43,24 @@ fun accountSwitchLanding(autoRestoreActiveAccount: Boolean): AccountSwitchLandin
 
 fun returningToMenu(): Boolean = HomeReturn.toMenu
 
+/**
+ * Wheel settings is opened from the realm list. HOME pops that screen.
+ * Pushing another realm list would leave settings underneath, and choosing a
+ * realm would walk back onto it.
+ */
+enum class SettingsHome {
+    PopToRealmList,
+}
+
+fun settingsHome(): SettingsHome = SettingsHome.PopToRealmList
+
+fun realmStackAfterSettingsHome(stack: List<String>): List<String> {
+    check(stack.lastOrNull() == "settings") { "settings is not the top screen" }
+    return when (settingsHome()) {
+        SettingsHome.PopToRealmList -> stack.dropLast(1)
+    }
+}
+
 fun beginReturnToMenu() {
     HomeReturn.toMenu = true
 }
@@ -52,6 +70,12 @@ fun beginReturnToMenu() {
  * and [SimpleLightScreen.goBack]. One saved realm walks back to the menu already on the stack.
  * Any other count opens the realm list on top, without restoring the last realm.
  */
+fun <T> SimpleLightScreen<T>.leaveWheelSettings() {
+    when (settingsHome()) {
+        SettingsHome.PopToRealmList -> goBack()
+    }
+}
+
 fun <T> SimpleLightScreen<T>.openHome(destination: HomeDestination) {
     when (destination) {
         HomeDestination.Menu -> {
