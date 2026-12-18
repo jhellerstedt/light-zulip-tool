@@ -203,6 +203,11 @@ data class ZulipEvent(
     val id: Int = -1,
     val message: ZulipMessage? = null,
     val messages: List<Int>? = null,
+    /**
+     * Per-user message flags for [message] events. Zulip puts these on the event,
+     * not inside the nested message object — clients must read them here.
+     */
+    val flags: List<String> = emptyList(),
     val person: JsonElement? = null,
     val operation: String? = null,
     val flag: String? = null,

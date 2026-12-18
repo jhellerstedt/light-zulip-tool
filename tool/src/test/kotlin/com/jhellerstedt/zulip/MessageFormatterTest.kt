@@ -1,6 +1,7 @@
 package com.jhellerstedt.zulip
 
 import com.jhellerstedt.zulip.util.MessagePart
+import com.jhellerstedt.zulip.util.messageImageUrls
 import com.jhellerstedt.zulip.util.messageParts
 import com.jhellerstedt.zulip.util.presentMessageContent
 import com.jhellerstedt.zulip.util.resolveRealmContentUrl
@@ -111,6 +112,22 @@ class MessageFormatterTest {
             "File: notes.pdf",
             presentMessageContent("[notes.pdf](https://chat.example.com/user_uploads/notes.pdf)"),
         )
+    }
+
+    @Test
+    fun botMentionReplyKeepsTheCaptionAndThePhoto() {
+        val html = """
+            <p><span class="user-mention" data-user-id="9">@Helper Bot</span> here</p>
+            <div class="message_inline_image"><a href="/user_uploads/2/ab/shot.jpg" title="shot.jpg"><img alt="shot.jpg" src="/user_uploads/2/ab/shot.jpg"></a></div>
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                MessagePart.Text("@Helper Bot here"),
+                MessagePart.Photo("shot.jpg", "/user_uploads/2/ab/shot.jpg"),
+            ),
+            messageParts(html),
+        )
+        assertEquals(listOf("/user_uploads/2/ab/shot.jpg"), messageImageUrls(html))
     }
 
     @Test

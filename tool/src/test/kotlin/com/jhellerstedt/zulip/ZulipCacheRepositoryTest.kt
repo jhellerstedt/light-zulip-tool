@@ -17,11 +17,13 @@ import com.jhellerstedt.zulip.store.InboxConversation
 import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.cacheKey
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ZulipCacheRepositoryTest {
@@ -143,6 +145,63 @@ class ZulipCacheRepositoryTest {
         val updated = Json.decodeFromString<ZulipMessage>(dao.messageRows.single().payloadJson)
         assertEquals("2764", updated.reactions.single().emojiCode)
         assertEquals(3, updated.reactions.single().userId)
+    }
+
+    @Test
+    fun reactionEventDoesNotWriteConversationUnreadEvenIfCallerPassesOne() = runBlocking {
+        val dao = FakeCacheDao()
+        val repository = ZulipCacheRepository(dao, nowMillis = { now })
+        val accountId = 7L
+        val narrow = Narrow.Topic(4, "release")
+        dao.messageRows += CachedMessageEntity(accountId, 12, narrow.cacheKey(), Json.encodeToString(message(12)), now)
+
+        repository.applyEvent(
+            accountId,
+            ZulipEvent(
+                type = "reaction",
+                op = "add",
+                userId = 3,
+                messageId = 12,
+                emojiName = "heart",
+                emojiCode = "2764",
+                reactionType = "unicode_emoji",
+                message = message(12),
+            ),
+            conversation = InboxConversation(narrow, "Mobile > release", unreadCount = 1),
+        )
+
+        assertTrue(dao.conversationRows.none { it.unreadCount > 0 })
+        assertFalse(repository.hasUnread(accountId))
+    }
+
+    @Test
+    fun clearAllConversationUnreadsZerosEveryRow() = runBlocking {
+        val dao = FakeCacheDao()
+        val repository = ZulipCacheRepository(dao, nowMillis = { now })
+        val accountId = 7L
+        dao.conversationRows += CachedConversationEntity(
+            accountId,
+            Narrow.Topic(4, "release").cacheKey(),
+            "Mobile > release",
+            2,
+            12,
+            12,
+            now,
+        )
+        dao.conversationRows += CachedConversationEntity(
+            accountId,
+            Narrow.Topic(5, "chat").cacheKey(),
+            "Ops > chat",
+            1,
+            3,
+            3,
+            now,
+        )
+
+        repository.clearAllConversationUnreads(accountId)
+
+        assertTrue(dao.conversationRows.all { it.unreadCount == 0 })
+        assertFalse(repository.hasUnread(accountId))
     }
 
     @Test

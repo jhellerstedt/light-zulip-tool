@@ -2,8 +2,11 @@ package com.jhellerstedt.zulip
 
 import com.jhellerstedt.zulip.ui.AccountSwitchLanding
 import com.jhellerstedt.zulip.ui.HomeDestination
+import com.jhellerstedt.zulip.ui.SettingsHome
 import com.jhellerstedt.zulip.ui.accountSwitchLanding
 import com.jhellerstedt.zulip.ui.homeDestination
+import com.jhellerstedt.zulip.ui.realmStackAfterSettingsHome
+import com.jhellerstedt.zulip.ui.settingsHome
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -34,5 +37,20 @@ class HomeDestinationTest {
             AccountSwitchLanding.ExistingMenu,
             accountSwitchLanding(autoRestoreActiveAccount = false),
         )
+    }
+
+    @Test
+    fun settingsHomeReturnsToTheRealmList() {
+        assertEquals(SettingsHome.PopToRealmList, settingsHome())
+        assertEquals(
+            listOf("realm-list"),
+            realmStackAfterSettingsHome(listOf("realm-list", "settings")),
+        )
+    }
+
+    @Test
+    fun enteringARealmAfterSettingsDoesNotRevealSettings() {
+        val afterHome = realmStackAfterSettingsHome(listOf("realm-list", "settings"))
+        assertEquals(listOf("realm-list", "realm"), afterHome + "realm")
     }
 }

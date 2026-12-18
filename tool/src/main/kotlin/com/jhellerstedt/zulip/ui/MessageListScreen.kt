@@ -1,5 +1,7 @@
 package com.jhellerstedt.zulip.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,10 +23,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import com.thelightphone.sdk.LightScreen
+import com.thelightphone.sdk.restorePhotoColor
+import com.thelightphone.sdk.showPhotosInColor
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
@@ -48,8 +55,8 @@ import com.jhellerstedt.zulip.util.messageParts
 import com.jhellerstedt.zulip.util.reactionSummary
 import com.jhellerstedt.zulip.util.reactorId
 import com.jhellerstedt.zulip.util.resolveRealmContentUrl
-import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.asImageBitmap
+import com.jhellerstedt.zulip.util.stripHtml
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -69,7 +76,7 @@ class MessageListScreen(
         val themeColors by LightThemeController.colors.collectAsState()
         val state by viewModel.uiState.collectAsState()
         val scrollState = rememberScrollState()
-        var expandedPhoto by remember { mutableStateOf<ImageBitmap?>(null) }
+        var expandedPhoto by remember { mutableStateOf<ByteArray?>(null) }
         var contextMessageId by remember { mutableStateOf<Int?>(null) }
 
         ReturnHomeOnShow()
@@ -118,7 +125,7 @@ class MessageListScreen(
                             .padding(horizontal = 1f.gridUnitsAsDp()),
                         scrollState = scrollState,
                     ) {
-                        state.messages.forEach { message ->
+                        state.messages.toList().forEach { message ->
                             Column(
                                 modifier = Modifier
                                     .padding(bottom = 1f.gridUnitsAsDp())
@@ -135,7 +142,7 @@ class MessageListScreen(
                                     variant = LightTextVariant.Detail,
                                     lighten = true,
                                 )
-                                messageParts(message.content).forEach { part ->
+                                safeMessageParts(message.content).forEach { part ->
                                     when (part) {
                                         is MessagePart.Text -> LightText(
                                             text = part.text,
@@ -194,8 +201,8 @@ class MessageListScreen(
                     )
                 }
 
-                expandedPhoto?.let { bitmap ->
-                    ExpandedPhoto(bitmap = bitmap, onClose = { expandedPhoto = null })
+                expandedPhoto?.let { bytes ->
+                    ExpandedPhoto(bytes = bytes, onClose = { expandedPhoto = null })
                 }
 
                 val contextMessage = state.messages.firstOrNull { it.id == contextMessageId }
@@ -222,17 +229,33 @@ class MessageListScreen(
     }
 
     @Composable
-    private fun ExpandedPhoto(bitmap: ImageBitmap, onClose: () -> Unit) {
-        Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Photo",
+    private fun ExpandedPhoto(bytes: ByteArray, onClose: () -> Unit) {
+        DisposableEffect(Unit) {
+            showPhotosInColor()
+            onDispose { restorePhotoColor() }
+        }
+        val bitmap = remember(bytes) { decodeColorImage(bytes) }
+        Column(modifier = Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .lightClickable(onClick = onClose),
-                contentScale = ContentScale.Fit,
-            )
+                    .background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Photo",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .lightClickable(onClick = onClose),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = null,
+                        filterQuality = FilterQuality.High,
+                    )
+                }
+            }
             LightBottomBar(
                 items = listOf(
                     LightBarButton.LightIcon(
@@ -248,34 +271,31 @@ class MessageListScreen(
     }
 
     @Composable
-    private fun ZulipPhoto(name: String, url: String, onOpen: (ImageBitmap) -> Unit) {
+    private fun ZulipPhoto(name: String, url: String, onOpen: (ByteArray) -> Unit) {
+        var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
         var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
         var failed by remember(url) { mutableStateOf(false) }
         LaunchedEffect(url) {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    val client = ZulipServices.clientForActiveAccount(lightContext) ?: return@runCatching null
-                    try {
-                        val bytes = client.getBytes(resolveRealmContentUrl(client.realmUrl, url))
-                            ?: return@runCatching null
-                        decodeMessageImage(bytes)
-                    } finally {
-                        client.close()
-                    }
-                }.getOrNull()
+            val loaded = withContext(Dispatchers.IO) { loadMessageImage(url) }
+            if (loaded == null) {
+                failed = true
+            } else {
+                bytes = loaded
+                bitmap = decodeMessageImage(loaded)
             }
-            if (loaded == null) failed = true else bitmap = loaded
         }
         val image = bitmap
-        if (image != null) {
+        val raw = bytes
+        if (image != null && raw != null) {
             Image(
                 bitmap = image,
                 contentDescription = name,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8f.gridUnitsAsDp())
-                    .lightClickable { onOpen(image) },
+                    .lightClickable { onOpen(raw) },
                 contentScale = ContentScale.Fit,
+                colorFilter = null,
             )
         } else {
             LightText(
@@ -284,17 +304,48 @@ class MessageListScreen(
             )
         }
     }
+
+    private suspend fun loadMessageImage(url: String): ByteArray? {
+        val realmUrl = ZulipServices.globalStore(lightContext).activeStore.value?.account?.realmUrl
+            ?: return null
+        val resolved = resolveRealmContentUrl(realmUrl, url)
+        val cache = ZulipServices.messageImageCache(lightContext)
+        cache.read(resolved)?.let { return it }
+        val client = ZulipServices.clientForActiveAccount(lightContext) ?: return null
+        return try {
+            client.getBytes(resolved)?.also { cache.write(resolved, it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } finally {
+            client.close()
+        }
+    }
 }
 
-private fun decodeMessageImage(bytes: ByteArray): ImageBitmap? {
+private fun safeMessageParts(content: String): List<MessagePart> =
+    runCatching { messageParts(content) }.getOrElse {
+        listOf(MessagePart.Text(stripHtml(content).ifBlank { content }))
+    }
+
+private fun decodeMessageImage(bytes: ByteArray): ImageBitmap? =
+    decodeBitmap(bytes, maxEdge = 1080)?.asImageBitmap()
+
+private fun decodeColorImage(bytes: ByteArray): ImageBitmap? =
+    decodeBitmap(bytes, maxEdge = 2160)?.asImageBitmap()
+
+private fun decodeBitmap(bytes: ByteArray, maxEdge: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     val options = BitmapFactory.Options().apply {
-        inSampleSize = imageSampleSize(bounds.outWidth, bounds.outHeight, 1080)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inSampleSize = imageSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
     }
     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-    return bitmap.asImageBitmap()
+    if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
+    return bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
 }
 
 private fun imageSampleSize(width: Int, height: Int, maxEdge: Int): Int {

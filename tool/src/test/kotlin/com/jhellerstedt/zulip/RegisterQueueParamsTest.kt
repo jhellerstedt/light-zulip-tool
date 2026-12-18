@@ -46,6 +46,14 @@ class RegisterQueueParamsTest {
     }
 
     @Test
+    fun registerAdvertisesEmptyTopicNameCapability() {
+        val params = buildRegisterQueueFormParams(zulipFeatureLevel = 236)
+
+        val capabilities = params.getValue("client_capabilities")
+        assertTrue(capabilities.contains("\"empty_topic_name\":true"))
+    }
+
+    @Test
     fun registerSubscribesToReactionEvents() {
         val params = buildRegisterQueueFormParams(zulipFeatureLevel = 481)
 

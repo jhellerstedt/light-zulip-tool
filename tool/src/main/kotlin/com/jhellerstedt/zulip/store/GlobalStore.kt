@@ -96,6 +96,8 @@ class GlobalStore(
     private val deliverOutbox: (suspend (Long) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val onToolUnreadMayHaveChanged: () -> Unit = {},
+    private val prefetchImages: (ZulipClient, List<String>) -> Unit = { _, _ -> },
 ) {
     private val poller = EventPoller(scope, gateway, coordinator)
     private val switchMutex = Mutex()
@@ -111,6 +113,10 @@ class GlobalStore(
 
     private val _activeStore = MutableStateFlow<ZulipStore?>(null)
     val activeStore: StateFlow<ZulipStore?> = _activeStore.asStateFlow()
+
+    // Incremented each time background account refresh completes, allowing ViewModels to react
+    private val _accountRefreshTrigger = MutableStateFlow(0)
+    val accountRefreshTrigger: StateFlow<Int> = _accountRefreshTrigger.asStateFlow()
 
     var selectedNarrow: Narrow? = null
 
@@ -192,8 +198,19 @@ class GlobalStore(
         val store = activeStore.value ?: return
         store.markNarrowRead(narrow)
         withContext(Dispatchers.IO) {
-            cacheRepository.clearConversationUnread(store.account.id, narrow.cacheKey())
+            narrow.unreadPersistenceKeys().forEach { key ->
+                cacheRepository.clearConversationUnread(store.account.id, key)
+            }
+            // Live is empty for this account → drop any leftover Room unread rows so a later
+            // closed-tool cache sync cannot resurrect the tool-list asterisk.
+            if (store.unreadCounts.value.isEmpty()) {
+                cacheRepository.clearAllConversationUnreads(store.account.id)
+            }
         }
+        // Live unreadCounts may already have emitted while Room was still dirty.
+        // Republish realm rows and poke the tool-menu watcher after Room is clear.
+        _accountRefreshTrigger.value += 1
+        onToolUnreadMayHaveChanged()
     }
 
     suspend fun enqueueMessage(
@@ -229,6 +246,9 @@ class GlobalStore(
         }
         eventSyncPaused = true
         poller.stop()
+        // Leaving a screen (including leaving the tool) re-checks the menu asterisk
+        // after the last read, so a cleared unread cannot stay posted on the tool list.
+        onToolUnreadMayHaveChanged()
     }
 
     fun resumeEventSync() {
@@ -276,6 +296,85 @@ class GlobalStore(
                 if (cacheRepository.hasUnread(account.id)) account.id else null
             }.toSet()
         }
+
+    /**
+     * Refresh unread counts for all inactive realms by registering a temporary event queue
+     * for each one, fetching fresh unread data, and updating the cache. The active realm's
+     * unread counts are already kept up-to-date by its ongoing event polling.
+     */
+    suspend fun refreshAllInactiveRealms() {
+        refreshAccountsUnreads(excludeActiveAccount = true)
+    }
+
+    /**
+     * Launch a background refresh of all accounts in GlobalStore's scope, ensuring it continues
+     * even if the caller's scope is cancelled. Used when viewing the account list to show
+     * fresh unread status for all realms. Increments accountRefreshTrigger when complete.
+     */
+    fun launchRefreshAllAccountsInBackground() {
+        scope.launch {
+            refreshAccountsUnreads(excludeActiveAccount = false)
+            _accountRefreshTrigger.value += 1
+        }
+    }
+
+    /**
+     * Refresh unread counts for all realms (or all inactive realms) by registering temporary
+     * event queues to fetch fresh unread data and update the cache.
+     *
+     * The open realm's asterisk reads live [ZulipStore.unreadCounts], not the Room cache.
+     * Refreshing that account must re-register the live store (not a throwaway temp store),
+     * or a desktop mark-read would update the cache while the realm-list asterisk stayed.
+     *
+     * @param excludeActiveAccount If true, skip the active account (default behavior for
+     *        refreshAllInactiveRealms). If false, refresh all accounts including the active one.
+     */
+    suspend fun refreshAccountsUnreads(excludeActiveAccount: Boolean = true) {
+        val activeAccountId = if (excludeActiveAccount) _activeAccount.value?.id else null
+        val accounts = withContext(Dispatchers.IO) {
+            accountRepository.getAllAccounts().filter { it.id != activeAccountId }
+        }
+
+        accounts.forEach { account ->
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    refreshAccountUnreadLocked(account)
+                }
+            }.onFailure {
+                // Silently ignore failures for individual realms - this is a background refresh
+                // and we don't want to block the UI or show errors for realms that might be
+                // temporarily unreachable.
+            }
+        }
+    }
+
+    private suspend fun refreshAccountUnreadLocked(account: StoredZulipAccount) {
+        val active = _activeStore.value
+        if (active != null && active.account.id == account.id) {
+            poller.stop()
+            coordinator.register(active).getOrThrow()
+            startEventSyncIfNeeded(active)
+            return
+        }
+        val apiKey = accountRepository.getApiKey(account.id) ?: return
+        val client = ZulipClient(account.realmUrl, account.email, apiKey)
+        try {
+            val tempStore = ZulipStore(account, client)
+            coordinator.register(tempStore).getOrThrow()
+        } finally {
+            client.close()
+        }
+    }
+
+    /**
+     * Closed-tool periodic job: refresh every account into Room, and into the live store
+     * when this process still has one open. Always bumps [accountRefreshTrigger] so the
+     * realm list can show asterisks from the new snapshot without a manual refresh.
+     */
+    suspend fun refreshCachedUnreadsForAllAccounts() {
+        refreshAccountsUnreads(excludeActiveAccount = false)
+        _accountRefreshTrigger.value += 1
+    }
 
     suspend fun switchAccount(accountId: Long): Result<ZulipStore> = switchMutex.withLock {
         runCatching { switchAccountLocked(accountId) }
@@ -383,6 +482,7 @@ class GlobalStore(
             clients[accountId] = client
             ZulipStore(account, client)
         }
+        store.onMessageImages = { urls -> prefetchImages(store.client, urls) }
         store.updateAccountMetadata(account)
         scheduleOutboxWorkerIfPending(accountId)
 

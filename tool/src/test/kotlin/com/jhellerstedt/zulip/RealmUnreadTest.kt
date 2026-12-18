@@ -24,12 +24,21 @@ class RealmUnreadTest {
                 cachedUnreadAccountIds = emptySet(),
             ),
         )
-        assertFalse(
+        // Periodic / Room snapshot can mark the open realm before live re-register.
+        assertTrue(
             realmHasUnread(
                 accountId = 1L,
                 activeAccountId = 1L,
                 activeUnreadCounts = emptyMap(),
                 cachedUnreadAccountIds = setOf(1L),
+            ),
+        )
+        assertFalse(
+            realmHasUnread(
+                accountId = 1L,
+                activeAccountId = 1L,
+                activeUnreadCounts = emptyMap(),
+                cachedUnreadAccountIds = emptySet(),
             ),
         )
     }

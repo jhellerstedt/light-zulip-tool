@@ -9,7 +9,9 @@ import com.jhellerstedt.zulip.api.models.ZulipUser
 import com.jhellerstedt.zulip.store.InboxConversation
 import com.jhellerstedt.zulip.store.Narrow
 import com.jhellerstedt.zulip.store.cacheKey
+import com.jhellerstedt.zulip.store.messageWithEventFlags
 import com.jhellerstedt.zulip.store.narrowFromCacheKey
+import com.jhellerstedt.zulip.store.normalizeTopicName
 import com.jhellerstedt.zulip.util.withReactionEvent
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -66,6 +68,15 @@ class ZulipCacheRepository(
 
     suspend fun clearConversationUnread(accountId: Long, narrowKey: String) {
         dao.updateConversationUnreadCount(accountId, narrowKey, 0)
+    }
+
+    /** Zero every conversation unread row for [accountId] (used when live unread is fully cleared). */
+    suspend fun clearAllConversationUnreads(accountId: Long) {
+        dao.conversations(accountId).forEach { row ->
+            if (row.unreadCount > 0) {
+                dao.updateConversationUnreadCount(accountId, row.narrowKey, 0)
+            }
+        }
     }
 
     suspend fun replaceRegisterSnapshot(
@@ -125,18 +136,21 @@ class ZulipCacheRepository(
     suspend fun applyEvent(accountId: Long, event: ZulipEvent, conversation: InboxConversation?) {
         val cachedAt = nowMillis()
         when (event.type) {
-            "message" -> if (event.message != null && conversation != null) {
-                dao.upsertMessages(
-                    listOf(
-                        CachedMessageEntity(
-                            accountId = accountId,
-                            messageId = event.message.id,
-                            narrowKey = conversation.narrow.cacheKey(),
-                            payloadJson = json.encodeToString(event.message),
-                            cachedAt = cachedAt,
+            "message" -> {
+                val message = event.messageWithEventFlags()
+                if (message != null && conversation != null) {
+                    dao.upsertMessages(
+                        listOf(
+                            CachedMessageEntity(
+                                accountId = accountId,
+                                messageId = message.id,
+                                narrowKey = conversation.narrow.cacheKey(),
+                                payloadJson = json.encodeToString(message),
+                                cachedAt = cachedAt,
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
             }
             "update_message_flags" -> if (event.operation == "add" && event.flag == "read") {
                 event.messages.orEmpty().forEach { messageId ->
@@ -152,8 +166,9 @@ class ZulipCacheRepository(
             "realm_user" -> persistRealmUserEvent(accountId, event, cachedAt)
             "reaction" -> persistReactionEvent(accountId, event)
         }
-        if (conversation != null) {
-            val message = event.message
+        // Only message events may rewrite conversation unread rows. Reactions must not.
+        if (conversation != null && event.type == "message") {
+            val message = event.messageWithEventFlags()
             dao.upsertConversations(
                 listOf(
                     CachedConversationEntity(
@@ -253,7 +268,7 @@ class ZulipCacheRepository(
     private fun ZulipMessage.belongsTo(narrow: Narrow): Boolean = when (narrow) {
         is Narrow.Channel -> type == "stream" && streamId == narrow.streamId
         is Narrow.Topic -> type == "stream" && streamId == narrow.streamId &&
-            (subject.ifBlank { topic } == narrow.topic)
+            normalizeTopicName(subject.ifBlank { topic }) == normalizeTopicName(narrow.topic)
         is Narrow.Dm -> false
     }
 

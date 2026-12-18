@@ -79,7 +79,7 @@ class MessageListViewModel internal constructor(
         }
         viewModelScope.launch {
             messagesRevision.collect {
-                val latest = storeSnapshot()?.getMessagesFor(narrow) ?: return@collect
+                val latest = storeSnapshot()?.getMessagesFor(narrow)?.toList() ?: return@collect
                 if (latest.isEmpty() && _uiState.value.messages.isEmpty()) return@collect
                 publishMessages(latest)
             }
@@ -142,6 +142,9 @@ class MessageListViewModel internal constructor(
     fun loadMessages() {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            // Drop the conversation/tool asterisk as soon as this narrow is opened, even if
+            // the messages request is slow (empty/general-chat topics were hanging the mark).
+            markRead()
             val cached = cachedMessages()
             publishMessages(cached)
             refreshMessages()
@@ -153,7 +156,6 @@ class MessageListViewModel internal constructor(
                             connectionState = ConnectionState.ONLINE,
                         )
                     }
-                    markRead()
                 }
                 .onFailure { error ->
                     _uiState.update {
@@ -166,9 +168,6 @@ class MessageListViewModel internal constructor(
                                 null
                             },
                         )
-                    }
-                    if (cached.isNotEmpty()) {
-                        markRead()
                     }
                 }
         }
@@ -186,7 +185,7 @@ class MessageListViewModel internal constructor(
         }
         _uiState.update {
             it.copy(
-                messages = messages,
+                messages = messages.toList(),
                 authorNamesByMessageId = messages.associate { message ->
                     message.id to messageAuthorName(message, allUserNames)
                 },

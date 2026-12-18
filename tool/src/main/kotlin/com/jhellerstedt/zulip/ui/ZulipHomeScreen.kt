@@ -61,6 +61,7 @@ class ZulipHomeScreen(sealedActivity: SealedLightActivity) :
 
         LaunchedEffect(Unit) {
             ZulipServices.startNotificationAsterisk(lightContext)
+            ZulipServices.ensurePeriodicUnreadCheck(lightContext)
             ZulipServices.requestNotificationPermissionIfNeeded(lightContext) {
                 notificationPermission?.launch()
                 permissionPokes += 1

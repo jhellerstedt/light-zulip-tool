@@ -70,6 +70,15 @@ fun buildRegisterQueueFormParams(zulipFeatureLevel: Int): Map<String, String> {
         "client_gravatar" to "true",
         "include_subscribers" to "false",
         "pushable" to "false",
+        // Without empty_topic_name, unread_msgs / message subjects rename "" to
+        // "general chat", which desyncs from topics fetched with allow_empty_topic_name.
+        "client_capabilities" to json.encodeToString(
+            mapOf(
+                "notification_settings_null" to true,
+                "bulk_message_deletion" to true,
+                "empty_topic_name" to true,
+            ),
+        ),
     )
     if (zulipFeatureLevel >= IDLE_QUEUE_TIMEOUT_FEATURE_LEVEL) {
         params["idle_queue_timeout"] = "mobile"
@@ -139,29 +148,39 @@ suspend fun getMessages(
             "num_before" to numBefore.toString(),
             "num_after" to "0",
             "narrow" to narrow.toJson(),
+            // Keep empty-topic subjects as "" so they match Narrow.Topic(streamId, "").
+            "allow_empty_topic_name" to "true",
         ),
     )
     return json.decodeFromString(body)
 }
 
-internal fun messageFormParams(narrow: Narrow, content: String): Map<String, String> = when (narrow) {
-    is Narrow.Topic -> mapOf(
-        "type" to "stream",
-        "to" to narrow.streamId.toString(),
-        "topic" to narrow.topic,
-        "content" to content,
-    )
-    is Narrow.Channel -> mapOf(
-        "type" to "stream",
-        "to" to narrow.streamId.toString(),
-        "topic" to "general",
-        "content" to content,
-    )
-    is Narrow.Dm -> mapOf(
-        "type" to "direct",
-        "to" to json.encodeToString(narrow.userIds),
-        "content" to content,
-    )
+internal fun messageFormParams(narrow: Narrow, content: String): Map<String, String> {
+    // API clients do not get "sent by me ⇒ read" by default; ask the server to mark
+    // the sender's copy read so the echo event / unread_msgs never treat it as new mail.
+    val readBySender = "read_by_sender" to "true"
+    return when (narrow) {
+        is Narrow.Topic -> mapOf(
+            "type" to "stream",
+            "to" to narrow.streamId.toString(),
+            "topic" to narrow.topic,
+            "content" to content,
+            readBySender,
+        )
+        is Narrow.Channel -> mapOf(
+            "type" to "stream",
+            "to" to narrow.streamId.toString(),
+            "topic" to "general",
+            "content" to content,
+            readBySender,
+        )
+        is Narrow.Dm -> mapOf(
+            "type" to "direct",
+            "to" to json.encodeToString(narrow.userIds),
+            "content" to content,
+            readBySender,
+        )
+    }
 }
 
 suspend fun sendMessage(

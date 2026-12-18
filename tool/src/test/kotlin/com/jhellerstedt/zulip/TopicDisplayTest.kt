@@ -17,6 +17,14 @@ class TopicDisplayTest {
     }
 
     @Test
+    fun apiFallbackNameIsTreatedAsGeneralChat() {
+        assertTrue(isGeneralChatTopic("general chat"))
+        assertTrue(isGeneralChatTopic("General Chat"))
+        assertTrue(isGeneralChatTopic("(no topic)"))
+        assertEquals(GENERAL_CHAT_TOPIC_LABEL, topicDisplayName("general chat"))
+    }
+
+    @Test
     fun namedTopicKeepsItsName() {
         assertEquals("release", topicDisplayName("release"))
         assertFalse(isGeneralChatTopic("release"))

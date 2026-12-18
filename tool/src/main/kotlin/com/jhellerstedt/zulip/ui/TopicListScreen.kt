@@ -34,6 +34,8 @@ import com.thelightphone.sdk.ui.lightClickable
 import com.jhellerstedt.zulip.ZulipServices
 import com.jhellerstedt.zulip.store.ConnectionState
 import com.jhellerstedt.zulip.store.Narrow
+import com.jhellerstedt.zulip.store.normalizeTopicName
+import com.jhellerstedt.zulip.store.topicNameHasUnread
 
 class TopicListScreen(
     sealedActivity: SealedLightActivity,
@@ -102,14 +104,18 @@ class TopicListScreen(
                             )
                         } else {
                             state.topics.forEach { topic ->
-                                val topicUnread = showAsterisk && topic.name in state.unreadTopicNames
+                                val topicUnread = showAsterisk &&
+                                    topicNameHasUnread(topic.name, state.unreadTopicNames)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .lightClickable {
                                             navigateTo(
                                                 screenFactory = {
-                                                    MessageListScreen(it, Narrow.Topic(streamId, topic.name))
+                                                    MessageListScreen(
+                                                        it,
+                                                        Narrow.Topic(streamId, normalizeTopicName(topic.name)),
+                                                    )
                                                 },
                                             )
                                         }
